@@ -133,9 +133,13 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(res["skipped"], 1)
         # 空值的缺失行可被标为待确认
         self.store.write_field_rows(self.product, [row("面料", None, None, "缺失")], SOURCES)
-        res = self.store.write_field_rows(self.product, [row("面料", None, None, "待确认")], SOURCES)
+        pending = row("面料", None, None, "待确认")
+        pending["证据"], pending["置信度"] = "看图候选「棉」置信度0.3低于阈值", 0.3
+        res = self.store.write_field_rows(self.product, [pending], SOURCES)
         self.assertEqual(res["updated"], 1)
-        self.assertEqual(self.store.read_field_rows(self.product)["面料"]["状态"], "待确认")
+        cur = self.store.read_field_rows(self.product)["面料"]
+        self.assertEqual((cur["状态"], cur["证据"], cur["置信度"]),
+                         ("待确认", "看图候选「棉」置信度0.3低于阈值", 0.3))
 
     def test_write_field_rows_second_run_no_writes(self):
         rows = [row("材质", "棉"), row("颜色", "红"), row("面料", None, None, "缺失")]

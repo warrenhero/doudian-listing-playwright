@@ -27,6 +27,14 @@ class VisionGateTest(unittest.TestCase):
     def test_class_not_3_dropped(self):
         self.assertEqual(gate_vision({"items": [item("材质成分", "棉", 0.99)]}, SPECS, 0.8), {})
 
+    def test_never_vision_fields_dropped_even_when_klass3(self):
+        keys = ("流行元素", "下摆设计", "是否含填充物", "辅料材质")
+        specs = [{"key": k, "type": "select", "klass": 3, "options": ["x"]} for k in keys]
+        specs.append({"key": "领型", "type": "select", "klass": 3, "options": ["圆领"]})
+        items = [item(k, "x", 0.99) for k in keys] + [item("领型", "圆领", 0.99)]
+        out = gate_vision({"items": items}, specs, 0.8)
+        self.assertEqual(set(out), {"领型"})
+
     def test_unknown_key_dropped(self):
         self.assertEqual(gate_vision({"items": [item("不存在", "x", 0.99)]}, SPECS, 0.8), {})
 
@@ -38,7 +46,11 @@ class VisionGateTest(unittest.TestCase):
 
     def test_empty_vision_output(self):
         self.assertEqual(gate_vision({"items": []}, SPECS, 0.8), {})
-        self.assertEqual(gate_vision({}, SPECS, 0.8), {})
+
+    def test_missing_or_null_items_is_a_format_error(self):
+        for bad in ({}, {"items": None}, {"items": "x"}, {"items": [1]}, []):
+            with self.assertRaises(ValueError):
+                gate_vision(bad, SPECS, 0.8)
 
     def test_all_low_confidence_all_pending(self):
         specs = SPECS + [{"key": "袖型", "type": "text", "klass": 3}]

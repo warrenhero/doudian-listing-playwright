@@ -6,6 +6,7 @@ Offline only. The browser part is doudian_fill.js, run through the Playwright MC
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 JS_TEMPLATE = Path(__file__).resolve().with_name('doudian_fill.js')
@@ -42,13 +43,19 @@ def thickness_default_available(category):
 
 
 def spec_dimensions(category):
-    """颜色/尺码两个维度的实际字段名；维度缺失或选项为空（抓取注入的空维度）都不支持批量上品。"""
-    dims = {d['name']: d for d in (category.get('spec') or {}).get('dimensions', [])}
-    color = next((n for n in dims if '颜色' in n), None)
-    size = next((n for n in dims if '尺码' in n), None)
-    if not color or not size or not dims[color].get('values') or not dims[size].get('values'):
+    """颜色/尺码两个维度的实际字段名；维度缺失或选项为空（抓取注入的空维度）都不支持批量上品。
+
+    真实类目里常有空壳维度（如尺码大小 values=[]）与有值维度（码数/尺码/头盔尺码）并存，
+    按「有非空选项」优先挑，不能只看维度名第一个含「尺码」的。找不到同名维度时退回任意非颜色且有值的维度。
+    """
+    dims = list((category.get('spec') or {}).get('dimensions', []))
+    color = next((d for d in dims if '颜色' in d.get('name', '') and d.get('values')), None)
+    size = next((d for d in dims if ('尺码' in d.get('name', '') or '码数' in d.get('name', '')) and d.get('values')), None)
+    if size is None:
+        size = next((d for d in dims if '颜色' not in d.get('name', '') and d.get('values')), None)
+    if not color or not size:
         raise ValueError(f"类目不支持颜色×尺码规格：{' > '.join(category.get('path') or [])}")
-    return {'color': dims[color], 'size': dims[size]}
+    return {'color': color, 'size': size}
 
 
 def build_job(style, category):
@@ -74,7 +81,10 @@ def build_job(style, category):
             else:
                 gap(name, '成分结构不是 {"面料": [...]}')
         elif kind == 'text':
-            fields.append({'label': name, 'kind': kind, 'values': [str(value)]})
+            if isinstance(value, (list, tuple, dict)):
+                gap(name, '文本字段值应为单个值，收到列表/对象')
+            else:
+                fields.append({'label': name, 'kind': kind, 'values': [str(value)]})
         elif kind in SELECT_KINDS:
             options = {o['name'] for o in prop.get('options') or []}
             raw = value if isinstance(value, list) else [value]
@@ -113,6 +123,14 @@ def build_job(style, category):
             custom_colors.append(color)
             continue
         gap(f'颜色:{color}', '字典内无该颜色')
+    price = facts.get('草稿价')
+    if price in (None, ''):
+        gap('草稿价', '缺草稿价')
+        price = ''
+    stock = facts.get('初始库存')
+    if stock in (None, ''):
+        gap('初始库存', '缺初始库存')
+        stock = ''
     seen = set()
     skus = []
     for s in style['skus']:
@@ -123,26 +141,45 @@ def build_job(style, category):
             raise ValueError(f'SKU 重复：{color}/{size}')
         seen.add((color, size))
         skus.append({'color': color, 'size': size, 'code': s['merchant_code'],
-                     'price': facts.get('草稿价', ''), 'stock': facts.get('初始库存', '')})
+                     'price': price, 'stock': stock})
     skus.sort(key=lambda s: (colors.index(s['color']), size_sort_key(s['size'])))
 
-    height = facts.get('身高')
-    weights = facts.get('体重区间') or {}
+    def is_num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    raw_height = facts.get('身高')
+    height_bad = raw_height not in (None, '') and not (
+        isinstance(raw_height, (list, tuple)) and len(raw_height) == 2 and all(is_num(x) for x in raw_height))
+    height = None if height_bad else raw_height
+    raw_weights = facts.get('体重区间')
+    weights_bad = raw_weights not in (None, '') and not isinstance(raw_weights, dict)
+    weights = {} if weights_bad else (raw_weights or {})
     size_rows, size_remarks = {}, {}
     for size in dict.fromkeys(sku['size'] for sku in skus):
         weight = weights.get(size)
-        if not weight:
-            gap(f'体重区间:{size}', '本款售卖尺码缺体重来源')
-        if not height:
-            gap(f'身高:{size}', '缺身高来源')
+        weight_ok = isinstance(weight, dict) and is_num(weight.get('最小')) and is_num(weight.get('最大'))
+        if not weight_ok:
+            reason = ('本款售卖尺码缺体重来源' if weight is None and not weights_bad
+                      else '体重来源格式无效（应为 {"最小": 数, "最大": 数}）')
+            gap(f'体重区间:{size}', reason)
+            weight = None
+        if height is None:
+            gap(f'身高:{size}', '身高来源格式无效（应为 [最小, 最大] 两个数字）' if height_bad else '缺身高来源')
         if weight:
             size_remarks[size] = f"{weight['最小']}-{weight['最大']}斤 {REMARK_TEMPLATE}"
         size_rows[size] = [f'{height[0]}~{height[1]}' if height else '',
                            f"{weight['最小']}~{weight['最大']}" if weight else '']
 
-    hours = (facts.get('首次上新现货发货时间') or {}).get('小时')
+    raw_shipping = facts.get('首次上新现货发货时间')
+    shipping_hours = raw_shipping.get('小时') if isinstance(raw_shipping, dict) else None
+    if not is_num(shipping_hours):
+        if raw_shipping not in (None, ''):
+            gap('首次上新现货发货时间', '格式无效（应为 {"小时": 数}）')
+        shipping_hours = None
+    hours = shipping_hours
+    size_groups = {v['name']: v.get('group', '') for v in dims['size'].get('values', [])}
     return {'job_version': 2, 'style_key': style['style_key'], 'colors': colors, 'color_groups': color_groups,
-            'color_group_map': groups, 'custom_colors': custom_colors,
+            'color_group_map': groups, 'size_group_map': size_groups, 'custom_colors': custom_colors,
             'spec_dims': {'color': dims['color']['name'], 'size': dims['size']['name']},
             'material': material, 'fields': fields,
             'clear': clear, 'skus': skus, 'size_rows': size_rows, 'size_remarks': size_remarks,
@@ -257,7 +294,7 @@ def compare(job, readback):
         diffs.append({'field': '规格顺序', 'expected': want_sizes,
                       'actual': 'readback 缺 spec_remarks'})
     else:
-        got_order = [k for k in spec if k in set(want_sizes)]
+        got_order = [k for k in spec if k not in set(job['colors'])]
         check('规格顺序', want_sizes, got_order)
 
     rows = readback['size_rows']
@@ -289,8 +326,9 @@ def render(job, mode, url_part):
         raise ValueError('旧版 job，请重新 build')
     args = {'__JOB__': job, '__MODE__': mode, '__URL_PART__': url_part}
     code = JS_TEMPLATE.read_text(encoding='utf-8')
-    for placeholder, value in args.items():
-        code = code.replace(placeholder, json.dumps(value, ensure_ascii=False))
+    # 单趟替换：数据里若恰好含占位符字样（如款号 __MODE__），不能被后续轮次二次替换破坏脚本。
+    code = re.sub(r'__JOB__|__MODE__|__URL_PART__',
+                  lambda m: json.dumps(args[m.group(0)], ensure_ascii=False), code)
     return code
 
 
@@ -326,6 +364,9 @@ def main():
         job['images'] = _load(a.images)
         Path(a.output).write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding='utf-8')
         print(json.dumps({'fields': len(job['fields']), 'clear': job['clear'], 'gaps': job['gaps']}, ensure_ascii=False))
+        if job['gaps']:
+            print(f"存在缺口 {len(job['gaps'])} 项：{', '.join(g['field'] for g in job['gaps'])}", file=sys.stderr)
+            sys.exit(1)
     elif a.action == 'render':
         Path(a.output).write_text(render(_load(a.job), a.mode, a.url_part), encoding='utf-8')
         print(json.dumps({'output': a.output, 'mode': a.mode}, ensure_ascii=False))

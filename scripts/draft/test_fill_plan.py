@@ -1,8 +1,12 @@
+import io
 import json
 import re
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import fill_plan
 
@@ -176,6 +180,77 @@ class BuildJobTest(unittest.TestCase):
         self.assertEqual(['155~175', ''], job['size_rows']['XS'])
         self.assertIn('体重区间:XS', [g['field'] for g in job['gaps']])
 
+    def test_plain_text_height_is_gap_and_never_produces_bogus_chart(self):
+        job = self.job(身高='155-175')
+        self.assertEqual({'XS': ['', '80~95'], 'S': ['', '95~105']}, job['size_rows'])
+        self.assertIn('身高:XS', [g['field'] for g in job['gaps']])
+        self.assertIn('身高:S', [g['field'] for g in job['gaps']])
+
+    def test_text_weight_or_shipping_is_gap_not_crash(self):
+        job = self.job(体重区间='155-175', 首次上新现货发货时间='48')
+        self.assertEqual('', job['shipping'])
+        self.assertEqual({'XS': ['155~175', ''], 'S': ['155~175', '']}, job['size_rows'])
+        fields = [g['field'] for g in job['gaps']]
+        self.assertIn('体重区间:XS', fields)
+        self.assertIn('首次上新现货发货时间', fields)
+
+    def test_missing_price_or_stock_is_gap_and_zero_stock_is_valid(self):
+        s = style()
+        del s['facts']['草稿价']
+        del s['facts']['初始库存']
+        job = fill_plan.build_job(s, CATEGORY)
+        fields = [g['field'] for g in job['gaps']]
+        self.assertIn('草稿价', fields)
+        self.assertIn('初始库存', fields)
+        self.assertEqual(('', ''), (job['skus'][0]['price'], job['skus'][0]['stock']))
+        self.assertNotIn('初始库存', [g['field'] for g in self.job()['gaps']])
+        self.assertEqual('0', self.job()['skus'][0]['stock'])
+
+    def test_text_field_with_list_value_is_gap_not_python_repr(self):
+        cat = {'category_id': 5, 'spec': {'dimensions': [
+            {'name': '颜色分类', 'values': [{'name': '蓝色'}]},
+            {'name': '尺码大小', 'values': [{'name': 'XS'}]}]},
+            'properties': [{'name': '货号', 'input': 'text'}]}
+        job = fill_plan.build_job(style(货号=['a', 'b']), cat)
+        self.assertNotIn('货号', [f['label'] for f in job['fields']])
+        self.assertIn('货号', [g['field'] for g in job['gaps']])
+
+    def test_size_group_map_covers_dictionary_and_is_embedded(self):
+        cat = {'category_id': 6, 'spec': {'dimensions': [
+            {'name': '颜色分类', 'values': [{'name': '蓝色', 'group': '蓝色系'}]},
+            {'name': '尺码大小', 'values': [{'name': 'XS', 'group': '中国号型'},
+                                         {'name': 'S', 'group': '中国号型'},
+                                         {'name': 'XL', 'group': '欧美码'}]}]}, 'properties': []}
+        job = fill_plan.build_job(style(), cat)
+        self.assertEqual(job['size_group_map'], {'XS': '中国号型', 'S': '中国号型', 'XL': '欧美码'})
+        code = fill_plan.render(job, 'fill', '/create')
+        self.assertIn('"size_group_map": {"XS": "中国号型", "S": "中国号型", "XL": "欧美码"}', code)
+
+
+class SpecDimensionsTest(unittest.TestCase):
+    CATS = Path(__file__).resolve().parents[2] / 'references' / 'draft' / 'categories'
+
+    def test_real_categories_pick_populated_size_dimension(self):
+        for cid, expected in (('1000010267', '码数'), ('1000010270', '码数')):
+            cat = json.loads((self.CATS / f'{cid}.json').read_text(encoding='utf-8'))
+            dims = fill_plan.spec_dimensions(cat)
+            self.assertEqual(dims['size']['name'], expected, cid)
+            self.assertTrue(dims['size']['values'], cid)
+
+    def test_size_named_or_code_named_dimension_preferred_over_empty_shell(self):
+        cat = {'spec': {'dimensions': [
+            {'name': '颜色分类', 'values': [{'name': '蓝色'}]},
+            {'name': '尺码大小', 'values': []},
+            {'name': '码数', 'values': [{'name': '39'}]}]}}
+        self.assertEqual(fill_plan.spec_dimensions(cat)['size']['name'], '码数')
+
+    def test_falls_back_to_any_non_color_populated_dimension(self):
+        cat = {'spec': {'dimensions': [
+            {'name': '颜色分类', 'values': [{'name': '蓝色'}]},
+            {'name': '尺码大小', 'values': []},
+            {'name': '长度', 'values': [{'name': '中长'}]}]}}
+        self.assertEqual(fill_plan.spec_dimensions(cat)['size']['name'], '长度')
+
 
 class CompareTest(unittest.TestCase):
     def setUp(self):
@@ -234,6 +309,14 @@ class CompareTest(unittest.TestCase):
         rb.pop('spec_remarks')
         self.assertIn('规格顺序', self.diffs(rb))
 
+    def test_extra_unexpected_spec_chip_is_a_diff(self):
+        rb = good_readback()
+        rb['spec_remarks']['紫色'] = ''
+        diffs = fill_plan.compare(self.job, rb)
+        spec_diff = next(d for d in diffs if d['field'] == '规格顺序')
+        self.assertEqual(['XS', 'S'], spec_diff['expected'])
+        self.assertEqual(['XS', 'S', '紫色'], spec_diff['actual'])
+
     def test_material_percent_diff(self):
         r = good_readback()
         r['composition'] = [['棉', '100']]
@@ -260,8 +343,24 @@ class RenderTest(unittest.TestCase):
     def test_script_reopens_spec_cascader_from_current_selection(self):
         code = fill_plan.render(fill_plan.build_job(style(), CATEGORY), 'fill', '/create')
         self.assertIn("const picked = Object.keys((await readback()).spec_remarks)", code)
-        self.assertIn("await cascader(JOB.spec_dims.size, missing, '中国码', have[0] || sizes[0] || '')", code)
+        self.assertIn("const sizeGroupMap = JOB.size_group_map || {};", code)
+        self.assertIn("await cascader(JOB.spec_dims.size, values, group, picked[0] || sizes[0] || '')", code)
+        self.assertNotIn("await cascader(JOB.spec_dims.size, missing, '中国码'", code)
         self.assertNotIn('差异交给回读比对，不在这一步抛错', code)
+
+    def test_placeholder_like_data_is_not_substituted_twice(self):
+        job = fill_plan.build_job(style(), CATEGORY)
+        job['style_key'] = '__MODE__'
+        code = fill_plan.render(job, 'fill', '__JOB__')
+        self.assertIn('"style_key": "__MODE__"', code)
+        self.assertIn('const MODE = "fill";', code)
+        self.assertIn('const URL_PART = "__JOB__";', code)
+
+    def test_script_uses_contract_selectors_for_detail_count_and_exact_tag_removal(self):
+        code = fill_plan.render(fill_plan.build_job(style(), CATEGORY), 'fill', '/create')
+        self.assertIn('[class*="styles_previewInstanceImgItem"]', code)
+        self.assertNotIn("detail_count: images('商品详情')", code)
+        self.assertIn(".filter({ hasText: new RegExp(`^${escapeRe(value)}$`) }).first()", code)
 
     def test_render_rejects_unknown_mode(self):
         with self.assertRaises(ValueError):
@@ -271,6 +370,41 @@ class RenderTest(unittest.TestCase):
         code = fill_plan.render({'job_version': 2}, 'fill', 'x')
         for word in ('保存草稿', '发布商品', '发布并'):
             self.assertNotIn(word, code)
+
+
+class BuildCliTest(unittest.TestCase):
+    def run_build(self, style_obj, expect_exit):
+        with tempfile.TemporaryDirectory() as d:
+            td = Path(d)
+            (td / 'style.json').write_text(json.dumps(style_obj, ensure_ascii=False), encoding='utf-8')
+            (td / 'cat.json').write_text(json.dumps(CATEGORY, ensure_ascii=False), encoding='utf-8')
+            (td / 'images.json').write_text(json.dumps({'main': [], 'detail': []}), encoding='utf-8')
+            out = td / 'job.json'
+            argv = ['fill_plan.py', 'build', '--style', str(td / 'style.json'),
+                    '--category', str(td / 'cat.json'), '--images', str(td / 'images.json'),
+                    '--output', str(out)]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with mock.patch.object(sys, 'argv', argv), redirect_stdout(stdout), redirect_stderr(stderr):
+                if expect_exit:
+                    with self.assertRaises(SystemExit) as cm:
+                        fill_plan.main()
+                    self.assertEqual(cm.exception.code, 1)
+                else:
+                    fill_plan.main()
+            return out.is_file(), json.loads(stdout.getvalue()), stderr.getvalue()
+
+    def test_build_with_gaps_exits_nonzero_after_writing_job(self):
+        s = style()
+        del s['facts']['草稿价']
+        wrote, out, err = self.run_build(s, expect_exit=True)
+        self.assertTrue(wrote)
+        self.assertIn('草稿价', [g['field'] for g in out['gaps']])
+        self.assertIn('存在缺口', err)
+
+    def test_build_without_gaps_succeeds(self):
+        wrote, out, _ = self.run_build(style(), expect_exit=False)
+        self.assertTrue(wrote)
+        self.assertEqual([], out['gaps'])
 
 
 MULTI_CATEGORY = {'category_id': 2, 'spec': {'dimensions': [
@@ -409,7 +543,9 @@ class CompareMultiColorTest(unittest.TestCase):
         r = self.readback()
         r['spec_remarks']['M'] = ''
         r['skus'].append({'color': '蓝色', 'size': 'M', 'price': '', 'stock': '', 'code': ''})
-        self.assertNotIn('颜色集合', self.diffs(r))
+        diffs = self.diffs(r)
+        self.assertNotIn('颜色集合', diffs)
+        self.assertIn('规格顺序', diffs)
 
     def test_missing_color_is_a_diff(self):
         r = self.readback()

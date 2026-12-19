@@ -1,4 +1,9 @@
-"""Read operator-confirmed products from the customer Base and shape them for draft_guard.plan. Read-only."""
+"""Read operator-confirmed products from the customer Base and shape them for draft_guard.plan. Read-only.
+
+CLI：python scripts/draft/base_input.py --base-token <T> --batch-no <款式编码> [--style-key <款式键>] [--allow-rerun]
+  -> 一行 JSON（不带 --style-key 为数组，带则只输出该款的单款对象）；失败原因写 stderr 并非 0 退出。
+"""
+import argparse
 import json
 import re
 import sys
@@ -62,10 +67,35 @@ def _parts(text, name_first):
     return parts
 
 
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _validate_shape(key, value):
+    """结构化的款字段在入库前就校验形状：不合法抛 ValueError（在 facts_from_rows 里变成缺项），不让 B 段崩溃或静默写错。"""
+    if value is None:
+        return value
+    if key == '身高':
+        if not (isinstance(value, (list, tuple)) and len(value) == 2 and all(_is_num(x) for x in value)):
+            raise ValueError(f'身高格式应为 [最小, 最大] 两个数字: {value!r}')
+        return list(value)
+    if key == '体重区间':
+        if not (isinstance(value, dict) and value and all(
+                isinstance(w, dict) and set(w) == {'最小', '最大'} and _is_num(w['最小']) and _is_num(w['最大'])
+                for w in value.values())):
+            raise ValueError(f'体重区间格式应为 {{尺码: {{"最小": 数, "最大": 数}}}}: {str(value)[:60]}')
+        return value
+    if key == '首次上新现货发货时间':
+        if not (isinstance(value, dict) and set(value) == {'小时'} and _is_num(value['小时'])):
+            raise ValueError(f'首次上新现货发货时间格式应为 {{"小时": 数}}: {value!r}')
+        return value
+    return value
+
+
 def normalize_value(key, text):
     """Turn A's text cell into the shape draft_guard expects; raise ValueError (fact becomes a gap) when it cannot be done exactly."""
     if not isinstance(text, str):
-        return text
+        return _validate_shape(key, text)
     if key == '面料材质':
         return {'面料': _parts(text, name_first=False)}
     if key == '里料材质成分含量':
@@ -74,9 +104,9 @@ def normalize_value(key, text):
     if text.lstrip()[:1] in ('[', '{'):
         value = json.loads(text)
         if isinstance(value, dict) and set(value) == {'最小', '最大'}:
-            return [value['最小'], value['最大']]
-        return value
-    return text
+            value = [value['最小'], value['最大']]
+        return _validate_shape(key, value)
+    return _validate_shape(key, text)
 
 
 def facts_from_rows(rows):
@@ -132,3 +162,37 @@ def load_confirmed(base_token, tables, batch_no, read_rows=base_gateway.read_row
     if not out:
         raise NotConfirmed('批次 %s 没有可处理的已确认款：%s' % (batch_no, '；'.join(skipped) or '无商品'))
     return out
+
+
+def main(argv=None, read_rows=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
+    p = argparse.ArgumentParser(description='读取 Base 中已确认的款并输出单款 JSON')
+    p.add_argument('--base-token', required=True)
+    p.add_argument('--batch-no', required=True, help='款式编码/批次号')
+    p.add_argument('--style-key', help='只输出该款式键的单款对象')
+    p.add_argument('--allow-rerun', action='store_true', help='允许读取「草稿已保存」的款并带出 draft_id')
+    a = p.parse_args(argv)
+    reader = read_rows or base_gateway.read_rows
+    try:
+        products = load_confirmed(a.base_token, CONTRACT['tables'], a.batch_no,
+                                  read_rows=reader, allow_rerun=a.allow_rerun)
+    except (NotConfirmed, base_gateway.BaseError, ValueError, OSError) as exc:
+        print(f'{type(exc).__name__}: {exc}', file=sys.stderr)
+        return 1
+    if a.style_key is not None:
+        hits = [x for x in products if x.get('style_key') == a.style_key]
+        if len(hits) != 1:
+            keys = '、'.join(str(x.get('style_key')) for x in products)
+            print(f'NotConfirmed: 款 {a.style_key} 不在可处理的已确认款中（当前：{keys or "无"}）', file=sys.stderr)
+            return 1
+        result = hits[0]
+    else:
+        result = products
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

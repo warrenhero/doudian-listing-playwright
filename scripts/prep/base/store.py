@@ -206,10 +206,11 @@ class BaseStore:
         if cur is None:
             return self._cells(row)
         if _empty(row.get("值")):
-            # 空值绝不覆盖已有值；仅当已有行也为空且状态变化（如 缺失 → 待确认）才更新
+            # 空值绝不覆盖已有值；仅当已有行也为空且状态变化（如 缺失 → 待确认）才更新，
+            # 同时带上新的证据/置信度（看图候选、推算依据），否则待确认行没有原因可看。
             if not _empty(cur["值"]) or row.get("状态") == cur["状态"]:
                 return None
-            return {"状态": [row["状态"]]}
+            return {"状态": [row["状态"]], "证据": row.get("证据", ""), "置信度": row.get("置信度")}
         old = {"value": cur["值"], "source": cur["来源"]}
         new = {"value": row["值"], "source": row.get("来源")}
         if merge_cell(old, new, sources) is not new:

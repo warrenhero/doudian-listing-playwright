@@ -49,17 +49,38 @@ def check_lark_login() -> dict:
     return {"name": "lark-cli 登录", "ok": True}
 
 
+def _bound_token(binding: dict) -> str | None:
+    """优先探测当前正在用的款 Base（active → last_batch → 首个分款 → 旧单 Base → 模板 Base）。"""
+    bases = binding.get("bases") or {}
+
+    def from_bases(folder=None, code=None):
+        for key, raw in bases.items():
+            entry = raw if isinstance(raw, dict) else {}
+            token = entry.get("base_token") if isinstance(raw, dict) else raw
+            if not token:
+                continue
+            if folder and key != folder:
+                continue
+            if code and entry.get("style_code") != code:
+                continue
+            return token
+        return None
+
+    for scope in (binding.get("active") or {}, binding.get("last_batch") or {}, {}):
+        token = from_bases(scope.get("folder"), scope.get("style_code")) if scope else from_bases()
+        if token:
+            return token
+    return (binding.get("base_token") or (binding.get("template_base") or {}).get("base_token"))
+
+
 def check_base(token: str | None) -> dict:
     binding = read_binding()
     if not token:
-        bases = binding.get("bases") or {}
-        entry = next((e for e in bases.values() if (e.get("base_token") if isinstance(e, dict) else e)), None)
-        token = ((entry.get("base_token") if isinstance(entry, dict) else entry)
-                 or (binding.get("template_base") or {}).get("base_token"))
+        token = _bound_token(binding)
     if not token:
         return {"name": "Base 绑定", "ok": None,
                 "warn": "还没有商品 Base，首次运行会先建模板和该款 Base；如需指定用 --base-token"}
-    code, out = _run(["lark-cli", "base", "+table-list", "--base-token", token])
+    code, out = _run(["lark-cli", "base", "+table-list", "--base-token", token, "--as", "user"])
     if code != 0:
         return {"name": "Base 绑定", "ok": False, "block": f"Base 不可访问（{token}）: {out[:200]}"}
     return {"name": "Base 绑定", "ok": True, "detail": token}
@@ -67,7 +88,8 @@ def check_base(token: str | None) -> dict:
 
 def check_pillow() -> dict:
     if importlib.util.find_spec("PIL") is None:
-        return {"name": "Pillow", "ok": False, "warn": "缺 Pillow，看图直接用原片，可能超时；安装后重跑"}
+        return {"name": "Pillow", "ok": False,
+                "warn": "缺 Pillow：A 段看图直接用原片可能超时；B 段 check_images/fit_product_image 依赖 Pillow，会直接报错；安装后重跑"}
     return {"name": "Pillow", "ok": True}
 
 

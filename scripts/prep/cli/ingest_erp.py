@@ -49,7 +49,9 @@ def ingest(args, exec) -> dict:
 
     facts = json.dumps({"ERP": fields, "ERP图片锚点": style["image_refs"],
                         "ERP文件": os.path.basename(report.erp_path)}, ensure_ascii=False, default=str)
-    main_src = "主图/" if report.images.get("主图") else "ERP图片（仅记录锚点，未导出）"
+    mains = report.images.get("主图") or []
+    main_src = (Path(str(mains[0]).replace("\\", "/")).parent.as_posix().rstrip("/") + "/"
+                if mains else "ERP图片（仅记录锚点，未导出）")
     product = store.get_product(rid)
     patch = {k: v for k, v in (("源事实JSON", facts), ("主图来源", main_src)) if product.get(k) != v}
     for name, value in patch.items():

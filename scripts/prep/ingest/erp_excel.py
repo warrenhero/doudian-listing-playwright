@@ -27,7 +27,7 @@ def _merchant_code(cell):
     if v is None:
         return None
     if isinstance(v, str):
-        return v if v.strip() else None
+        return v.strip() or None
     if isinstance(v, float) and v.is_integer():
         v = int(v)
     if isinstance(v, int):
@@ -150,11 +150,11 @@ def parse_fabric_text(text: str) -> list:
         comps = _components(body)
         if not comps:
             continue
-        if numbered:
+        if label:  # 显式标签优先于编号，如「1.里料：100%涤纶」不能被编号 1 改成面料
+            name = label
+        elif numbered:
             index = int(numbered.group(1))
             name = {1: "面料", 2: "里料"}.get(index, f"部件{index}")
-        elif label:
-            name = label
         else:
             name = "里料" if sections and not has_lining else "面料"
         if name == "里料":

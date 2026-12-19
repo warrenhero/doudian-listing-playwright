@@ -34,6 +34,24 @@ class BuildRulesTest(unittest.TestCase):
         self.assertEqual(by["领型"]["klass"], 3)
         self.assertEqual(rules["rules_version"], "auto-2")
 
+    def test_vision_options_only_attached_to_klass3_select(self):
+        vo = {"流行元素": ["刺绣", "不存在"], "领型": ["圆领"]}
+        rules = build_rules(CATEGORY, {"流行元素": 3, "领型": 2, "面料材质": 3}, vo)
+        by = {f["key"]: f for f in rules["fields"]}
+        self.assertEqual(by["流行元素"]["vision_options"], ["刺绣"])
+        self.assertNotIn("vision_options", by["领型"])  # klass 2 不看图
+        self.assertNotIn("vision_options", by["面料材质"])  # composition 不是 select
+
+    def test_write_rules_passes_vision_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cats = Path(tmp, "cats"); out = Path(tmp, "out")
+            cats.mkdir(); out.mkdir()
+            (cats / "1.json").write_text(json.dumps(CATEGORY, ensure_ascii=False), encoding="utf-8")
+            write_rules(cats, out, {"流行元素": 3}, vision_options={"流行元素": ["印花"]})
+            rules = json.loads((out / "1.json").read_text(encoding="utf-8"))
+            by = {f["key"]: f for f in rules["fields"]}
+            self.assertEqual(by["流行元素"]["vision_options"], ["印花"])
+
     def test_unknown_property_klass_zero(self):
         rules = build_rules(CATEGORY, {})
         by = {f["key"]: f for f in rules["fields"]}

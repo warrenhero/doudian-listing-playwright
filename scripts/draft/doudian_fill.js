@@ -143,7 +143,15 @@ async (page) => {
     }
     const images = (label) => new Set([...(first(label)?.querySelectorAll('img') || [])]
       .map((i) => i.src.split('?')[0].split('/').pop().split('~')[0]).filter((s) => /^(jpe?g|png)_/.test(s))).size;
-    return { url: location.href, fields, composition, skus, spec_remarks, size_rows, main_count: images('主图'), detail_count: images('商品详情') };
+    // 商品详情字段里的 img 全是 0 宽图标（references/draft/doudian-controls.md「图片」），缩略图按 previewInstanceImgItem 找。
+    const detailCount = () => new Set([...document.querySelectorAll('[class*="styles_previewInstanceImgItem"]')]
+      .map((e) => {
+        const img = e.querySelector('img');
+        const bg = (getComputedStyle(e).backgroundImage || '').match(/url\(["']?([^"')]+)/);
+        const src = img?.src || (bg && bg[1]) || '';
+        return src.split('?')[0].split('/').pop().split('~')[0];
+      }).filter(Boolean)).size;
+    return { url: location.href, fields, composition, skus, spec_remarks, size_rows, main_count: images('主图'), detail_count: detailCount() };
   }, JOB.colors);
 
   if (MODE === 'read') return { readback: await readback(), seconds: (Date.now() - started) / 1000 };
@@ -243,7 +251,8 @@ async (page) => {
   };
 
   const removeTag = async (label, value) => {
-    const tag = field(label).locator('.ecom-g-select-selection-item').filter({ hasText: value }).first();
+    const tag = field(label).locator('.ecom-g-select-selection-item')
+      .filter({ hasText: new RegExp(`^${escapeRe(value)}$`) }).first();
     await jsClick(tag.locator('.ecom-g-select-selection-item-remove'));
     await pause();
   };
@@ -533,9 +542,15 @@ async (page) => {
     const wantedSizes = [...new Set(JOB.skus.map((s) => s.size))];
     const missing = wantedSizes.filter((s) => !sizes.includes(s));
     if (missing.length) {
-      // AI 预填/已有草稿可能先落了部分尺码，占位入口消失时要点已选尺码 chip 打开级联。
-      const have = Object.keys(rb.spec_remarks).filter((k) => wantedSizes.includes(k));
-      await cascader(JOB.spec_dims.size, missing, '中国码', have[0] || sizes[0] || '');
+      // 尺码按字典分组补（不同类目可能是均码/身形/中国号型/欧美码等）；同组一次级联勾完。
+      const sizeGroupMap = JOB.size_group_map || {};
+      const byGroup = {};
+      for (const size of missing) (byGroup[sizeGroupMap[size] || ''] ||= []).push(size);
+      for (const [group, values] of Object.entries(byGroup)) {
+        // AI 预填/已有草稿可能先落了部分尺码，占位入口消失时要点已选尺码 chip 打开级联。
+        const picked = Object.keys((await readback()).spec_remarks).filter((k) => wantedSizes.includes(k));
+        await cascader(JOB.spec_dims.size, values, group, picked[0] || sizes[0] || '');
+      }
     }
   };
 

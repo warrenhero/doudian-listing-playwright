@@ -216,6 +216,18 @@ class NewLayoutTest(FolderCase):
         r = self.run_validate()
         self.assertEqual(r.images["白底图"], ["01_原始资料/IMG_001.jpg"])
 
+    def test_latest_identify_list_uses_natural_number_order(self):
+        self.base()
+        self.touch("01_原始资料/IMG_001.jpg")
+        for name, usage in (("识别清单_2.json", "白底图"), ("识别清单_10.json", "水洗标")):
+            rel = f"02_图片处理/01_识别/{name}"
+            self.touch(rel)
+            with open(os.path.join(self.root, *rel.split("/")), "w", encoding="utf-8") as f:
+                json.dump({"items": [{"file": "IMG_001.jpg", "usage": usage}]}, f)
+        r = self.run_validate()
+        self.assertEqual(r.images["水洗标"], ["01_原始资料/IMG_001.jpg"])
+        self.assertEqual(r.images["白底图"], [])
+
     def test_unclassified_raw_warns(self):
         self.base()
         self.touch("01_原始资料/_DSC0001.JPG")

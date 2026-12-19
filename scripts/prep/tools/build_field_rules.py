@@ -9,10 +9,10 @@ import json
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[3]
-KLASS_MAP_PATH = SKILL / "resources" / "config" / "klass-map.json"
+KLASS_MAP_PATH = SKILL / "resources" / "config" / "attribute-klass.json"
 VISION_OPTIONS_PATH = SKILL / "resources" / "config" / "vision-options.json"
-DEFAULT_OUT = SKILL / "references" / "field-rules"
-DEFAULT_SRC = SKILL.parents[2] / "docs" / "抖店字段" / "template" / "categories"
+DEFAULT_OUT = SKILL / "references" / "prep" / "field-rules"
+DEFAULT_SRC = SKILL / "references" / "draft" / "categories"
 
 _TYPE = {"single": "select", "multi": "select", "search": "select", "text": "text",
          "composition": "composition", "measure": "text"}

@@ -52,11 +52,14 @@ def _check_detail(path):
 
 
 def check(job):
-    images = job.get('images') or {}
+    images = job.get('images') if isinstance(job, dict) else None
     if not isinstance(images, dict):
         return {'ok': False, 'checked': 0, 'counts': {}, 'issues': [{
             'role': 'images', 'path': str(images)[:200],
             'issue': 'images 不是对象（需传 fill_plan.py images 输出的 JSON）'}]}
+    if not images:  # 缺 images 键或空对象不能当作「全部校验通过」
+        return {'ok': False, 'checked': 0, 'counts': {}, 'issues': [{
+            'role': 'images', 'path': '', 'issue': 'images 为空（需传 fill_plan.py images 输出的 JSON）'}]}
     issues, checked = [], 0
     for role, paths in images.items():
         if role == 'spec_by_color':

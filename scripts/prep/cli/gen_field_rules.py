@@ -19,7 +19,8 @@ TYPE_MAP = {"composition": "composition", "search": "select", "text": "text",
             "single": "select", "multi": "select", "measure": "text"}
 
 
-def build_rules(category: dict, klass_map: dict[str, int]) -> dict:
+def build_rules(category: dict, klass_map: dict[str, int],
+                vision_options: dict | None = None) -> dict:
     fields = []
     for p in category.get("properties") or []:
         item = {"key": p["name"], "label": p["name"], "id": p["id"],
@@ -33,12 +34,18 @@ def build_rules(category: dict, klass_map: dict[str, int]) -> dict:
             item["multi"] = True
         if p.get("options"):
             item["options"] = [o["name"] for o in p["options"]]
+            # 只有真正会看图的 select（klass==3）才带选项子集；辅料材质等不看图字段不挂。
+            subset = (vision_options or {}).get(p["name"])
+            if item["klass"] == 3 and item["type"] == "select" and subset:
+                allowed = [o for o in subset if o in item["options"]]
+                if allowed:
+                    item["vision_options"] = allowed
         fields.append(item)
     return {"category": category["path"][-1], "rules_version": "auto-2", "fields": fields}
 
 
 def write_rules(categories_dir: Path, out_dir: Path, klass_map: dict,
-                force: bool = False) -> dict:
+                force: bool = False, vision_options: dict | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     created = skipped = 0
     unknown: dict[str, list[str]] = {}
@@ -50,7 +57,7 @@ def write_rules(categories_dir: Path, out_dir: Path, klass_map: dict,
             skipped += 1
             rules = json.loads(target.read_text(encoding="utf-8"))
         else:
-            rules = build_rules(c, klass_map)
+            rules = build_rules(c, klass_map, vision_options)
             target.write_text(json.dumps(rules, ensure_ascii=False, indent=1), encoding="utf-8")
             created += 1
         for field in rules.get("fields") or []:
@@ -64,10 +71,14 @@ def main() -> None:
     p.add_argument("--categories", default="references/draft/categories")
     p.add_argument("--out", default="references/prep/field-rules")
     p.add_argument("--klass", default="resources/config/attribute-klass.json")
+    p.add_argument("--vision-options", default="resources/config/vision-options.json")
     p.add_argument("--force", action="store_true", help="覆盖已有 cid 规则（不碰手工叶子规则）")
     a = p.parse_args()
     klass_map = json.loads(Path(a.klass).read_text(encoding="utf-8")) if Path(a.klass).is_file() else {}
-    result = write_rules(Path(a.categories), Path(a.out), klass_map, force=a.force)
+    vision_options = (json.loads(Path(a.vision_options).read_text(encoding="utf-8"))
+                      if Path(a.vision_options).is_file() else {})
+    result = write_rules(Path(a.categories), Path(a.out), klass_map, force=a.force,
+                         vision_options=vision_options)
     print(json.dumps(result, ensure_ascii=False))
 
 

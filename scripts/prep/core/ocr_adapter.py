@@ -63,9 +63,14 @@ def adapt_ocr(raw: str | dict, section_map: dict) -> dict:
         ]
         parts.append({"index": index, "components": comps})
 
-    origin = data.get("origin") or {}
-    origin_text = None if origin.get("status") == "待确认" else (origin.get("raw_text") or None)
-    result = {"parts": parts, "unmapped": unmapped, "origin": origin_text}
+    origin = data.get("origin") if isinstance(data.get("origin"), dict) else {}
+    raw = origin.get("raw_text")
+    origin_raw = raw.strip() if isinstance(raw, str) and raw.strip() else None
+    origin_status = origin.get("status") or None
+    # 待确认的原文不当作产地结果（origin=None），但保留原文与状态供调用方写默认值依据。
+    origin_text = None if origin_status == "待确认" else origin_raw
+    result = {"parts": parts, "unmapped": unmapped, "origin": origin_text,
+              "origin_status": origin_status, "origin_raw": origin_raw}
     if warnings:
         result["warnings"] = warnings
     return result

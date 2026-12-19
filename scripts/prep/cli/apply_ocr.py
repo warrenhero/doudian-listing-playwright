@@ -13,8 +13,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cli._common import (MATERIAL_KEYS, MATERIAL_SOURCES, erp_fabric_text, erp_parts, load_config,  # noqa: E402
-                         make_store, material_rows, parts_signature, run)
+from cli._common import (MATERIAL_KEYS, MATERIAL_SOURCES, SOURCES, erp_fabric_text, erp_parts,  # noqa: E402
+                         load_config, make_store, material_rows, parts_signature, rules_for, run)
+from core.fields import build_field_rows  # noqa: E402
+from core.intents import intents_for, resolve_intent  # noqa: E402
 from core.materials import ROLES, validate_parts  # noqa: E402
 from core.ocr_adapter import adapt_ocr  # noqa: E402
 
@@ -31,6 +33,36 @@ def _summary(parts: list[dict]) -> str:
         role = ROLES.get(part["index"], f"部件{part['index']}")
         blocks.append(f"{role}: " + " ".join(f"{c['percent']:g}%{c['name']}" for c in part["components"]))
     return "；".join(blocks)
+
+
+def apply_origin(store, rid: str, adapted: dict) -> None:
+    """产地：已验证且原文就是平台选项才采用 OCR；待确认不用原文，改写类目默认值并在证据里说明。"""
+    status, raw = adapted.get("origin_status"), adapted.get("origin_raw")
+    origin = adapted.get("origin")
+    if origin is None and not raw:
+        return
+    _, rules = rules_for(store, rid)
+    if not rules:
+        return
+    spec = next((f for f in rules["fields"] if f["key"] == "产地"), None)
+    if not spec:
+        return
+    if status == "待确认":
+        rule = intents_for(rules.get("category_id")).get("产地")
+        if not rule:
+            return
+        cell = resolve_intent(spec, rule)
+        value = cell.get("value")
+        if value in (None, ""):
+            return
+        evidence = (f"水洗标 OCR 产地待确认（原文：{raw or '未识别'}），不采用 OCR 产地，"
+                    f"改用默认值「{value}」（意图「{rule.get('intent')}」）")
+        cells = {"产地": {"value": value, "source": "默认值", "evidence": evidence}}
+    elif origin in (spec.get("options") or []):
+        cells = {"产地": {"value": origin, "source": "水洗标OCR", "evidence": f"水洗标 OCR 产地已验证：{origin}"}}
+    else:
+        return
+    store.write_field_rows(rid, build_field_rows([spec], cells), SOURCES)
 
 
 def apply(args, exec) -> dict:
@@ -50,6 +82,7 @@ def apply(args, exec) -> dict:
         return out
 
     store = make_store(args.base_token, exec)
+    apply_origin(store, args.product, adapted)
     erp_text = erp_fabric_text(json.loads(store.get_product(args.product).get("源事实JSON") or "{}").get("ERP") or {})
     erp = erp_parts(erp_text) if erp_text else {"parts": []}
     erp_usable = bool(erp["parts"]) and validate_parts(erp)["ok"]

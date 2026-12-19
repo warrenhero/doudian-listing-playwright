@@ -1,10 +1,11 @@
 """重跑状态：python scripts/prep/cli/rerun.py --folder F --mode full|b|check [--style-code C]
 
 - check：只读，返回该款状态（含草稿ID），供入口判断是否要问“重跑”。
-- full：清 收集完成/已确认，草稿状态置「未开始」，保留草稿ID；随后重跑 A+B。
+- full：清 收集完成/已确认，草稿状态置「未开始」，保留草稿ID；并记一条「看图复位」流水
+  （不删旧的「看图完成」流水），让 batch_status 回到 run_vision；随后重跑 A+B。
 - b：只把草稿状态置「未开始」，保留 A 段数据；随后只重跑 B。
 
-只动状态，不删字段行、不删流水、不删 Base。
+只动状态与新增流水，不删字段行、不删流水、不删 Base。
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cli._common import (CliError, make_store, read_binding, run,  # noqa: E402
+from cli._common import (CliError, VISION_RESET, make_store, read_binding, run,  # noqa: E402
                          write_binding)
 
 
@@ -25,9 +26,8 @@ def _one(v):
 def _pick(store, code: str | None, folder: str | None) -> dict:
     rows = store._rows("products")
     key = code or (Path(folder).name if folder else None)
-    match = [r for r in rows if key and str(r.get("款式键") or "") == key]
-    if not match and len(rows) == 1:
-        match = rows
+    # 给了款式编码/目录名就只认该款的行；单行兜底仅在完全没指定款时生效。
+    match = rows if not key else [r for r in rows if str(r.get("款式键") or "") == key]
     if len(match) != 1:
         raise CliError(f"找不到唯一的商品记录（款式编码={key or '未给'}，候选 {len(match)} 条）")
     return match[0]
@@ -79,6 +79,7 @@ def rerun(args, exec) -> dict:
     if args.mode == "full":
         for name in ("收集完成", "已确认"):
             store.set_product_flag(rid, name, False)
+        store.add_log({"title": VISION_RESET, "type": "重跑", "product_rid": rid})
 
     code = str(product.get("款式键") or args.style_code or "")
     binding = read_binding()

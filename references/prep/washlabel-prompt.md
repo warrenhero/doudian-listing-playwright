@@ -27,5 +27,6 @@ JSON 结构：
 - 同一张图不加"仅输出json"时，技能会返回 Markdown 表格加解释；因此指令必须保留"仅输出json，不要解释和说明，不要代码块"。
 - 调用方拿到回复后，**任何无法解析为 JSON 的回复一律视为 OCR 失败**：对应字段进入缺项，不得猜测或手工补值。
 - 原始输出由 `scripts/prep/core/ocr_adapter.py` 的 `adapt_ocr` 转换（容错剥离代码块、截取首尾花括号；段名按 `resources/config/section-map.json` 映射：面料/SHELL → 主面料，里/LINING/罗纹/RIB → 里料；未映射段名进待确认，不写入），再交给 `scripts/prep/core/materials.py` 的 `validate_parts` 校验（每件成分比例之和须为 100，百分比无法解析则阻塞）。
-- `origin.status` 为"待确认"时不采用 OCR 产地，改用默认值并标明依据。
+- 产地：`origin.status` 为"已验证"且 `raw_text` 与平台「产地」选项一致时写入「产地」（来源=水洗标OCR）；
+  为"待确认"时不采用 OCR 原文，写入类目默认值「产地」（来源=默认值）并在证据里保留 OCR 原文与待确认原因。
 - 样例输出见 `resources/examples/washlabel-sample.json`。

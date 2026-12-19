@@ -151,7 +151,8 @@ def _classify(name):
 def _load_identify(root, warnings):
     """读 02_图片处理/01_识别/识别清单*.json 的 {文件名: 用途}；没有或坏了返回 {}。"""
     folder = os.path.join(root, IDENTIFY_DIR)
-    files = sorted(glob.glob(os.path.join(folder, "识别清单*.json")))
+    files = sorted(glob.glob(os.path.join(folder, "识别清单*.json")),
+                   key=lambda p: _natural_key(os.path.basename(p)))
     if not files:
         return {}
     try:

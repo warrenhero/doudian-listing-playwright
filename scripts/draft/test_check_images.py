@@ -142,6 +142,12 @@ class CheckImagesTest(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertIn('不是对象', result['issues'][0]['issue'])
 
+    def test_missing_or_empty_images_is_not_a_pass(self):
+        for job in ({}, {'images': {}}, {'images': None}):
+            result = check_images.check(job)
+            self.assertFalse(result['ok'], job)
+            self.assertEqual(1, len(result['issues']), job)
+
     def test_role_value_must_be_list(self):
         result = check_images.check(self.job(main='main.jpg'))
         self.assertFalse(result['ok'])

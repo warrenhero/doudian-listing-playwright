@@ -19,12 +19,14 @@ def _color_key(name):
 
 
 def _combo_hit(path, color):
-    """双色拼接颜色名含 /，文件名/目录名不能带 /：按去掉分隔符后的名字比较。"""
+    """双色拼接颜色名含 /（半角或全角），文件名/目录名不能带 /：按去掉分隔符后的名字做前缀比较。"""
     key = _color_key(color)
+    if not key:
+        return False
     p = Path(path)
-    if _color_key(p.stem) == key:
+    if _color_key(p.stem).startswith(key):
         return True
-    return any(_color_key(part) == key for part in p.parts[:-1])
+    return any(_color_key(part).startswith(key) for part in p.parts[:-1])
 
 
 def _folder(paths):
@@ -45,7 +47,7 @@ def match_spec_by_color(files, colors):
     mapping, gaps = {}, []
     for color in colors or []:
         files = files or []
-        if "/" in color:
+        if "/" in color or "／" in color:
             hits = [p for p in files if _combo_hit(p, color)]
             if len(hits) == 1:
                 mapping[color] = hits[0]

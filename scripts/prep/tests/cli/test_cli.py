@@ -162,6 +162,7 @@ class IngestTest(Base):
     def test_ingest_then_batch_status(self):
         _, rid, out = self.ingest()
         self.assertEqual(out["products"], [{"record_id": rid, "style_code": "wt1"}])
+        self.assertEqual(self.fake.rows("商品资料")[0]["主图来源"], "主图/")
         code, st, _ = cli("batch_status", ["--base-token", TOKEN, "--batch-no", "wt1"], self.fake)
         self.assertEqual(code, 0)
         self.assertEqual(st["next_step"], "run_vision")
@@ -174,6 +175,23 @@ class IngestTest(Base):
         self.assertEqual(self.field("里料材质成分含量")["值"], "棉65% 涤纶30% 氨纶5%")
         cat = self.field("类目")
         self.assertEqual((cat["值"], cat["来源"], cat["状态"]), ("1000003347", ["ERP"], ["待确认"]))
+
+    def test_main_source_records_actual_new_layout_folder(self):
+        folder = make_folder(self.tmp, style="wt2", xlsx=False, images=False)
+        raw = Path(folder) / "01_原始资料"
+        raw.mkdir()
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["款式编码", "商品编码", "颜色", "规格", "商品名称", "面料成分", "分类"])
+        ws.append(["wt2", "0wt20", "蓝色", "M", "卫衣", "面料:100%棉", "半身裙"])
+        wb.save(raw / "商品资料.xlsx")
+        main = Path(folder) / "03_成图" / "主图"
+        main.mkdir(parents=True)
+        (main / "1.jpg").write_bytes(b"x")
+        code, _, err = cli("ingest_erp", ["--base-token", TOKEN, "--folder", folder,
+                                          "--shop", "店A", "--operator", "ou_1"], self.fake)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.fake.rows("商品资料")[0]["主图来源"], "03_成图/主图/")
 
     def test_mixed_erp_cell_splits_lining_and_accessory(self):
         text = "面料:60%棉 40%锦纶\n毛毛布:100%涤纶\n辅料:牛皮\n袋里:95%涤纶5%棉"
@@ -284,6 +302,39 @@ class OcrTest(Base):
         self.assertEqual(out["written"], [])
         self.assertEqual(self.field("面料材质")["来源"], ["ERP"])
 
+    def test_pending_origin_uses_default_with_evidence_and_defaults_do_not_overwrite(self):
+        _, rid, _ = self.ingest()
+        code, out, _ = self.apply(rid, ocr([("棉", "100%")]))
+        self.assertEqual(code, 0)
+        self.assertIsNone(out["origin"])
+        row = self.field("产地")
+        self.assertEqual((row["值"], row["来源"], row["状态"]), ("中国大陆", ["默认值"], ["已填"]))
+        self.assertIn("MADE IN CHINA", row["证据"])
+        self.assertIn("待确认", row["证据"])
+        self.assertIn("不采用 OCR 产地", row["证据"])
+        cli("apply_defaults", ["--base-token", TOKEN, "--product", rid], self.fake)
+        self.assertIn("MADE IN CHINA", self.field("产地")["证据"])  # 默认值步骤不覆盖已有说明
+
+    def test_verified_origin_matching_platform_option_is_written_from_ocr(self):
+        _, rid, _ = self.ingest()
+        reply = ocr([("棉", "100%")])
+        reply["origin"] = {"raw_text": "中国大陆", "status": "已验证"}
+        code, out, _ = self.apply(rid, reply)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["origin"], "中国大陆")
+        row = self.field("产地")
+        self.assertEqual((row["值"], row["来源"], row["状态"]), ("中国大陆", ["水洗标OCR"], ["已填"]))
+        self.assertIn("中国大陆", row["证据"])
+
+    def test_verified_origin_not_in_platform_options_is_not_guessed(self):
+        _, rid, _ = self.ingest()
+        reply = ocr([("棉", "100%")])
+        reply["origin"] = {"raw_text": "MADE IN CHINA", "status": "已验证"}
+        code, out, _ = self.apply(rid, reply)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["origin"], "MADE IN CHINA")
+        self.assertIsNone(self.field("产地"))
+
     def test_ocr_mismatch_marks_erp_pending(self):
         _, rid, _ = self.ingest(fabric="面料:100%棉")
         code, out, _ = self.apply(rid, ocr([("棉", "44.6%"), ("低弹丝", "55.4%")]))
@@ -345,6 +396,8 @@ class VisionTest(Base):
         self.assertEqual((out["written"], out["pending"]), ([], ["裙型", "腰型"]))
         row = self.field("裙型")
         self.assertEqual((row["值"], row["状态"]), (None, ["待确认"]))
+        self.assertIn("看图候选「A字裙」", row["证据"])  # 必填缺失行变成待确认时证据不能丢
+        self.assertIn("0.3", row["证据"])
 
     def test_pending_candidate_blocks_default_overwrite(self):
         from unittest import mock
@@ -398,6 +451,21 @@ class VisionTest(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual((out["written"], out["pending"]), ([], []))
         self.assertIsNone(self.field("辅料材质"))  # 不看图、默认留空
+
+    def test_excluded_vision_fields_not_written_even_if_rules_mark_klass3(self):
+        from unittest import mock
+        import cli.apply_vision as av
+        _, rid, _ = self.ingest()
+        keys = ("流行元素", "下摆设计", "是否含填充物", "辅料材质")
+        rules = {"category_id": "1000003347", "fields": [
+            {"key": k, "label": k, "type": "select", "klass": 3, "required": False, "options": ["x"]}
+            for k in keys]}
+        with mock.patch.object(av, "rules_for", return_value=("半身裙", rules)):
+            code, out, err = self.vision(rid, [{"key": k, "value": "x", "confidence": 0.99} for k in keys])
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out["written"], out["pending"]), ([], []))
+        for k in keys:
+            self.assertIsNone(self.field(k))
 
     def test_defaults_fill_launch_year_and_skip_plus_size(self):
         from unittest import mock
@@ -465,13 +533,21 @@ class VisionTest(Base):
 
     def test_malformed_items_reported_not_crash(self):
         _, rid, _ = self.ingest()
-        for items in (["裙型"], [{"key": "裙型", "value": "A字裙", "confidence": "high"}], ["not", "json"][0]):
+        for items in (["裙型"], [{"key": "裙型", "value": "A字裙", "confidence": "high"}], ["not", "json"][0],
+                      {}, {"items": None}, {"items": "x"}):
             code, out, err = self.vision(rid, items)
             self.assertEqual(code, 0, err)
-            self.assertTrue(out["vision_error"])
+            self.assertTrue(out["vision_error"], items)
         self.assertIsNone(self.field("裙型"))
         code, st, _ = cli("batch_status", ["--base-token", TOKEN, "--batch-no", "wt1"], self.fake)
         self.assertEqual(st["next_step"], "run_vision")
+
+    def test_empty_items_list_is_valid_vision_result(self):
+        _, rid, _ = self.ingest()
+        code, out, err = self.vision(rid, [])
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(out["vision_error"])
+        self.assertEqual((out["written"], out["pending"]), ([], []))
 
     def test_category_vision_picks_leaf(self):
         _, rid, _ = self.ingest(category="外套")
@@ -744,6 +820,24 @@ class DefaultsTitleMediaTest(Base):
         self.assertTrue(out["auto_confirmed"])
         self.assertEqual(out["next_step"], "done")
         self.assertIs(self.fake.rows("商品资料")[0]["已确认"], True)
+
+    def test_wait_confirm_auto_confirm_uses_the_batch_style_base_not_active(self):
+        _, rid, _ = self.ingest()
+        self.assertEqual(VisionTest.vision(self, rid, [])[0], 0)
+        cli("batch_status", ["--base-token", TOKEN, "--batch-no", "wt1", "--mark-collected"], self.fake)
+        binding = os.path.join(self.tmp, "binding.json")
+        Path(binding).write_text(json.dumps({
+            "bases": {"wt1": {"style_code": "wt1", "base_token": "bas_wt1"},
+                      "dirB": {"style_code": "wtB", "base_token": "bas_B"}},
+            "active": {"folder": "dirB", "style_code": "wtB"}}, ensure_ascii=False), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ANGE_BINDING_FILE": binding}):
+            n = len(self.fake.commands)
+            code, out, err = cli("wait_confirm", ["--batch-no", "wt1",
+                                                  "--auto-confirm-after", "0", "--interval", "1"], self.fake)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["auto_confirmed"])
+        tokens = {c[c.index("--base-token") + 1] for c in self.fake.commands[n:] if "--base-token" in c}
+        self.assertEqual(tokens, {"bas_wt1"})
 
 
 class RegisterAssetsTest(Base):
@@ -1185,6 +1279,33 @@ class PerProductBaseTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("两套数据并存", " ".join(out["warnings"]))
 
+    def test_explicit_base_token_is_used_and_bound_with_style_code(self):
+        fake = CliFake()
+        folder = make_folder(self.tmp)
+        code, out, err = cli("bootstrap", ["--style-code", "wt1", "--folder", folder,
+                                           "--base-token", "bas_given"], fake)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out["base_token"], out["source"]), ("bas_given", "explicit"))
+        self.assertEqual(self.bound()["bases"]["wt1"]["base_token"], "bas_given")
+        self.assertEqual(fake.calls("+base-copy"), [])
+        self.assertTrue(any("bas_given" in c for c in fake.commands if "--base-token" in c),
+                        "校准必须作用在显式指定的 Base 上")
+
+    def test_inaccessible_explicit_base_token_is_an_error(self):
+        fake = CliFake()
+        folder = make_folder(self.tmp)
+
+        def exec_(argv):
+            if argv[2] == "+base-get" and "bas_dead" in argv:
+                return 1, json.dumps({"ok": False, "error": "not found"}), ""
+            return fake(argv)
+
+        code, _, err = cli("bootstrap", ["--style-code", "wt1", "--folder", folder,
+                                         "--base-token", "bas_dead"], exec_)
+        self.assertEqual(code, 1)
+        self.assertIn("bas_dead", err)
+        self.assertFalse(Path(self.binding).exists())
+
 
 class RerunTest(unittest.TestCase):
     """rerun.py：只读检查、全量复位、只重跑 B。"""
@@ -1245,6 +1366,25 @@ class RerunTest(unittest.TestCase):
         self.assertIs(row.get("收集完成"), True)
         self.assertIs(row.get("已确认"), True)
 
+    def test_full_resets_vision_so_batch_status_returns_run_vision(self):
+        from cli._common import make_store
+        store = make_store(TOKEN, self.fake)
+        store.add_log({"title": "看图完成", "type": "看图", "product_rid": self.rid})
+        self.set_state(资料状态="已确认", 草稿状态="草稿已保存", 草稿ID="d1",
+                       收集完成=True, 已确认=True)
+        code, out, err = self.rerun("full")
+        self.assertEqual(code, 0, err)
+        code, st, err = cli("batch_status", ["--base-token", TOKEN, "--batch-no", "wt1"], self.fake)
+        self.assertEqual((code, st["next_step"]), (0, "run_vision"), err)
+        self.assertEqual(out["next_step"], st["next_step"])
+        # 流水只增不删：旧的看图完成记录仍在，新记了一条看图复位
+        titles = [r.get("流水键") for r in self.fake.rows("草稿实验流水")]
+        self.assertIn("看图完成", titles)
+        self.assertEqual(titles[-1], "看图复位")
+        store.add_log({"title": "看图完成", "type": "看图", "product_rid": self.rid})
+        code, st, err = cli("batch_status", ["--base-token", TOKEN, "--batch-no", "wt1"], self.fake)
+        self.assertEqual(st["next_step"], "mark_collected", err)
+
     def test_missing_product_reports_not_found(self):
         self.fake.tables["商品资料"]["rows"].clear()
         code, out, err = self.rerun("check")
@@ -1257,6 +1397,20 @@ class RerunTest(unittest.TestCase):
                              FakeLark())
         self.assertEqual(code, 0, err)
         self.assertFalse(out["found"])
+
+    def test_check_does_not_take_the_only_row_of_another_style(self):
+        code, out, err = cli("rerun", ["--base-token", TOKEN, "--style-code", "wt_other", "--mode", "check"],
+                             self.fake)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(out["found"])
+
+    def test_full_refuses_to_reset_the_only_row_of_another_style(self):
+        self.set_state(资料状态="已确认", 草稿状态="草稿已保存", 草稿ID="d1")
+        code, _, err = cli("rerun", ["--base-token", TOKEN, "--style-code", "wt_other", "--mode", "full"],
+                           self.fake)
+        self.assertEqual(code, 1)
+        self.assertIn("找不到唯一", err)
+        self.assertEqual(self.product().get("草稿状态"), "草稿已保存")
 
 
 class ResolveOrderTest(unittest.TestCase):
@@ -1306,6 +1460,26 @@ class ResolveOrderTest(unittest.TestCase):
         with self.assertRaises(Exception) as ctx:
             self.resolve(style_code="wtZ")
         self.assertIn("bootstrap", str(ctx.exception))
+
+    def test_explicit_folder_unbound_never_falls_back_to_active(self):
+        self.write({"bases": {"dirA": {"style_code": "wtA", "base_token": "bas_a"},
+                              "dirB": {"style_code": "wtB", "base_token": "bas_b"}},
+                    "active": {"folder": "dirB", "style_code": "wtB"}})
+        with self.assertRaises(Exception) as ctx:
+            self.resolve(folder="/x/dirC")
+        self.assertIn("bootstrap", str(ctx.exception))
+
+    def test_explicit_style_code_unbound_never_falls_back_to_active(self):
+        self.write({"bases": {"dirA": {"style_code": "wtA", "base_token": "bas_a"}},
+                    "active": {"folder": "dirA", "style_code": "wtA"}})
+        with self.assertRaises(Exception):
+            self.resolve(style_code="wtZ")
+
+    def test_style_code_matches_entry_even_when_dir_name_differs(self):
+        self.write({"bases": {"款1-风衣": {"style_code": "wt1", "base_token": "bas_1"},
+                              "款2-夹克": {"style_code": "wt2", "base_token": "bas_2"}},
+                    "active": {"folder": "款2-夹克", "style_code": "wt2"}})
+        self.assertEqual(self.resolve(style_code="wt1"), "bas_1")
 
 
 class ScanNextTest(unittest.TestCase):
@@ -1468,6 +1642,41 @@ class CommonIntentDefaultsTest(Base):
         self.assertEqual(self.field("品牌")["值"], "ANGE QUYANG")
 
 
+class CategoryScopedIntentsTest(Base):
+    """类目专属意图按 cid 生效：同名叶子的男装/童装不写女装默认值，女装针织衫 cid 能命中。"""
+
+    def defaults_for(self, cid):
+        from cli._common import make_store
+        _, rid, _ = self.ingest()
+        make_store(TOKEN, self.fake).write_field_rows(rid, [{
+            "字段键": "类目", "字段名": "类目", "值": cid, "来源": "人工", "置信度": None,
+            "必填": True, "状态": "已填", "证据": ""}], ["人工", "ERP", "水洗标OCR", "看图", "默认值"])
+        code, out, err = cli("apply_defaults", ["--base-token", TOKEN, "--product", rid], self.fake)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def test_child_skirt_does_not_get_womens_hoodie_intents(self):
+        self.defaults_for("1000003308")  # 童装 半身裙
+        for key in ("适用年龄", "适用季节", "适用人群", "厚度", "风格"):
+            self.assertIsNone(self.field(key), key)
+        self.assertEqual(self.field("品牌")["值"], "ANGE QUYANG")
+        self.assertEqual(self.field("草稿价")["值"], "99999")
+
+    def test_mens_hoodie_does_not_get_womens_intents(self):
+        self.defaults_for("1000003410")  # 男装 卫衣
+        for key in ("适用年龄", "适用季节", "适用人群", "厚度", "风格"):
+            self.assertIsNone(self.field(key), key)
+        self.assertEqual(self.field("品牌")["值"], "ANGE QUYANG")
+
+    def test_womens_knitwear_cid_gets_its_intents(self):
+        self.defaults_for("1000008296")  # 女装 针织衫/毛衣/羊毛衫
+        self.assertEqual(self.field("袖型")["值"], "常规")
+        self.assertEqual(self.field("适用人群")["值"], "女")
+        self.assertEqual(self.field("厚度")["值"], "常规款")
+        self.assertEqual(self.field("适用年龄")["值"], "18岁以上")
+        self.assertEqual(self.field("适用季节")["值"], "秋冬")
+
+
 class SkillDocTest(unittest.TestCase):
     def test_skill_md_lists_all_cli_scripts(self):
         text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
@@ -1475,6 +1684,11 @@ class SkillDocTest(unittest.TestCase):
         self.assertGreaterEqual(len(scripts), 10)
         for name in scripts:
             self.assertIn(name, text)
+
+    def test_phase1_acceptance_doc_marked_historical(self):
+        text = (ROOT / "references" / "prep" / "acceptance-phase1.md").read_text(encoding="utf-8")
+        self.assertIn("历史记录", text)
+        self.assertIn("旧口径已过期", text)
 
     def test_skill_md_privacy_and_boundary(self):
         text = (ROOT / "SKILL.md").read_text(encoding="utf-8")

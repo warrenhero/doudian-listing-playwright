@@ -28,6 +28,7 @@ CONFIG = ROOT / "resources" / "config"
 FIELD_RULES = ROOT / "references" / "prep" / "field-rules"
 SHARED = ROOT / "resources" / "shared"
 VISION_LOG = "看图完成"
+VISION_RESET = "看图复位"
 CATEGORY_KEY = "类目"
 # 材质行：ERP 面料/里料成分优先，水洗标 OCR 只做交叉核对（不一致标待确认），人工仍最高
 MATERIAL_SOURCES = ["人工", "ERP", "水洗标OCR", "看图", "默认值"]
@@ -110,10 +111,10 @@ def _base_entry_token(entry: Any) -> str | None:
 
 def resolve_base_token(explicit: str | None, folder: str | None = None,
                        style_code: str | None = None) -> str:
-    """写操作的 Base 解析：显式 > 该款 Base > 上一款 > 旧单 Base > 报错。
+    """写操作的 Base 解析：显式 > 该款 Base（指定款必须精确命中，否则报错）> 上一款 > 旧单 Base。
 
-    旧 base_token 只在完全没有分款 Base 的旧安装里兜底（bootstrap 无 --style-code 的模式），
-    避免分款后写错 Base。
+    给了 folder/style_code 却匹配不到该款绑定时直接报错，绝不回退到 active/last 的其他款。
+    旧 base_token 只在完全没有分款 Base 的旧安装里兜底（bootstrap 无 --style-code 的模式）。
     """
     if explicit:
         return explicit
@@ -121,19 +122,41 @@ def resolve_base_token(explicit: str | None, folder: str | None = None,
     bases = data.get("bases") or {}
     active = data.get("active") or {}
     last = data.get("last_batch") or {}
-    folder_key = Path(folder).name if folder else None
-    keys = (folder_key, style_code, active.get("folder"), active.get("style_code"),
-            last.get("style_code"))
-    for key in dict.fromkeys(k for k in keys if k):
-        token = _base_entry_token(bases.get(key))
+
+    def matches(folder_name=None, code=None):
+        for key, raw in bases.items():
+            token = _base_entry_token(raw)
+            if not token:
+                continue
+            entry = raw if isinstance(raw, dict) else {}
+            entry_folder = Path(entry["folder"]).name if entry.get("folder") else key
+            if folder_name and key != folder_name and entry_folder != folder_name:
+                continue
+            if code and entry.get("style_code") != code:
+                continue
+            yield token
+
+    if folder or style_code:
+        hits = list(matches(Path(folder).name if folder else None, style_code))
+        if len(hits) == 1:
+            return hits[0]
+        if not hits:
+            if not bases and data.get("base_token"):  # 旧单 Base 安装：完全没有分款 Base
+                return data["base_token"]
+            raise CliError("还没有绑定该款的 Base：先运行 "
+                           "python scripts/prep/cli/bootstrap.py --style-code <款式编码> --folder <款目录>")
+        raise CliError("该款匹配到多个 Base，请用 --base-token 指定")
+    # 未指定款：active → last_batch → 旧单 Base
+    for name in dict.fromkeys(k for k in (active.get("folder"), active.get("style_code"),
+                                          last.get("style_code")) if k):
+        token = _base_entry_token(bases.get(name))
         if token:
             return token
-    code = style_code or active.get("style_code") or last.get("style_code")
-    if code:
-        for entry in bases.values():
-            if isinstance(entry, dict) and entry.get("style_code") == code and entry.get("base_token"):
-                return entry["base_token"]
-    if last.get("base_token") and bases and (not code or last.get("style_code") == code):
+    for code in dict.fromkeys(k for k in (active.get("style_code"), last.get("style_code")) if k):
+        token = next(matches(None, code), None)
+        if token:
+            return token
+    if last.get("base_token"):
         return last["base_token"]
     if not bases and data.get("base_token"):
         return data["base_token"]
@@ -270,6 +293,7 @@ def rules_for(store: BaseStore, product_rid: str) -> tuple[str | None, dict | No
     if not f:
         return name, None
     rules = json.loads(f.read_text(encoding="utf-8"))
+    rules["category_id"] = str(cid)
     rules["fields"] = rules["fields"] + load_config("rules-seed.json").get("manual_required_fields", [])  # 全类目必填的人工字段，如 包邮
     return name, rules
 
@@ -291,8 +315,14 @@ def find_batch(store: BaseStore, batch_no: str) -> str | None:
 
 
 def vision_done(store: BaseStore, product_rid: str) -> bool:
-    flt = _flt(["关联商品", "intersects", _link(product_rid)], ["流水键", "==", VISION_LOG])
-    return bool(store._rows("runs", flt))
+    """最近一条看图相关流水是「看图完成」才算完成；全量重跑写入的「看图复位」会让它失效（旧流水保留不删）。"""
+    rows = store._rows("runs", _flt(["关联商品", "intersects", _link(product_rid)]))
+    last = None
+    for r in rows:
+        title = r.get("流水键")
+        if title in (VISION_LOG, VISION_RESET):
+            last = title
+    return last == VISION_LOG
 
 
 def erp_category_text(store: BaseStore, product_rid: str) -> str:

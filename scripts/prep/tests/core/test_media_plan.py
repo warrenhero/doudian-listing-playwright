@@ -199,7 +199,18 @@ class SpecByColorTest(unittest.TestCase):
         files = ["/x/规格图/黑色-杏色.jpg"]
         mapping, gaps = match_spec_by_color(files, ["黑色/杏色"])
         self.assertEqual(mapping["黑色/杏色"], files[0])
+
+    def test_fullwidth_slash_combo_color_and_prefix_file_name(self):
+        files = ["/x/规格图/黑色-杏色-正面.jpg"]
+        mapping, gaps = match_spec_by_color(files, ["黑色／杏色"])
+        self.assertEqual(mapping["黑色／杏色"], files[0])
         self.assertEqual(gaps, [])
+
+    def test_combo_color_ambiguity_remains_gap_with_prefix_match(self):
+        files = ["/x/规格图/黑色-杏色-正面.jpg", "/x/规格图/黑色-杏色-背面.jpg"]
+        mapping, gaps = match_spec_by_color(files, ["黑色／杏色"])
+        self.assertEqual(mapping, {})
+        self.assertEqual(gaps, ["黑色／杏色"])
 
     def test_combo_color_ambiguous_is_gap(self):
         files = ["/x/规格图/黑色_杏色.jpg", "/x/规格图/黑色-杏色.jpg"]

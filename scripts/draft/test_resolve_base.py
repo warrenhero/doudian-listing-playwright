@@ -71,6 +71,42 @@ class ResolveBaseTest(unittest.TestCase):
         Path(self.file).write_text("{}", encoding="utf-8")
         self.assertEqual(run(self.file).returncode, 1)
 
+    def _mixed_keys(self):
+        """目录名作键且与款式编码不同，active 指向另一款。"""
+        Path(self.file).write_text(json.dumps({
+            "bases": {"款1-风衣": {"style_code": "wt1", "base_token": "bas_1", "base_url": "https://h/base/bas_1"},
+                      "款2-夹克": {"style_code": "wt2", "base_token": "bas_2", "base_url": "https://h/base/bas_2"}},
+            "active": {"folder": "款2-夹克", "style_code": "wt2"}}, ensure_ascii=False), encoding="utf-8")
+
+    def test_style_code_never_falls_back_to_active_of_another_product(self):
+        self._mixed_keys()
+        out = json.loads(run(self.file, "--style-code", "wt1").stdout)
+        self.assertEqual(out["base_token"], "bas_1")
+        self.assertEqual(out["source"], "product")
+
+    def test_unknown_style_code_is_an_error_even_with_active(self):
+        self._mixed_keys()
+        p = run(self.file, "--style-code", "unknown")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("bootstrap", p.stderr)
+
+    def test_unknown_folder_is_an_error_even_with_active(self):
+        self._mixed_keys()
+        p = run(self.file, "--folder", "/x/款9-马甲")
+        self.assertEqual(p.returncode, 1)
+
+    def test_folder_output_reports_matched_style_code_not_last_batch(self):
+        self._mixed_keys()
+        out = json.loads(run(self.file, "--folder", "/x/款1-风衣").stdout)
+        self.assertEqual((out["base_token"], out["style_code"]), ("bas_1", "wt1"))
+
+    def test_bases_without_active_or_last_do_not_fall_back_to_legacy_token(self):
+        Path(self.file).write_text(json.dumps({
+            "base_token": "bas_legacy",
+            "bases": {"wt1": {"style_code": "wt1", "base_token": "bas_1"}}}), encoding="utf-8")
+        p = run(self.file)
+        self.assertEqual(p.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

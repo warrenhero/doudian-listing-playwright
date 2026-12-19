@@ -134,7 +134,7 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 | `lark-cli` 已安装并登录 | Base 读写、发送确认通知 | block |
 | 飞书 Base 可访问 | 该款 Base 的字段与商品记录 | 未绑定：warning（首次运行自动建模板与该款 Base）；已绑定但不可访问：block |
 | `openpyxl` | 读 ERP xlsx | block |
-| `Pillow` | 看图、缩放副本、比例校验 | warning（可能超时/校验失效） |
+| `Pillow` | 看图、缩放副本、比例校验 | A 段 warning（看图退回原片可能超时）；B 段图片校验/适配必需（缺失直接报错） |
 | Playwright MCP | B 段操作抖店页面 | block（B 段无法执行） |
 | 豆包 OCR | 水洗标识别 | warning（只能用 ERP 面料成分） |
 | 网络 | 访问抖店域名 | warning |

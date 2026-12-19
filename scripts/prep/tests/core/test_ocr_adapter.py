@@ -33,11 +33,18 @@ class AdaptOcrTest(unittest.TestCase):
         self.assertTrue(validate_parts({"parts": r["parts"]})["ok"])
 
     def test_sample_origin_pending_not_returned(self):
-        self.assertIsNone(adapt_ocr(SAMPLE, SECTION_MAP)["origin"])
+        r = adapt_ocr(SAMPLE, SECTION_MAP)
+        self.assertIsNone(r["origin"])
+        self.assertEqual((r["origin_status"], r["origin_raw"]), ("待确认", "MADE IN CHINA"))
 
     def test_confirmed_origin_returned(self):
         r = adapt_ocr(_raw("SHELL", [_c("棉", "100%")], {"raw_text": "MADE IN CHINA", "status": "已验证"}), SECTION_MAP)
         self.assertEqual(r["origin"], "MADE IN CHINA")
+        self.assertEqual((r["origin_status"], r["origin_raw"]), ("已验证", "MADE IN CHINA"))
+
+    def test_missing_origin_has_no_metadata(self):
+        r = adapt_ocr(_raw("SHELL", [_c("棉", "100%")]), SECTION_MAP)
+        self.assertEqual((r["origin"], r["origin_status"], r["origin_raw"]), (None, None, None))
 
     def test_rib_is_lining(self):
         r = adapt_ocr(_raw("RIB / 罗纹", [_c("棉", "100%")]), SECTION_MAP)
@@ -94,6 +101,7 @@ class AdaptOcrTest(unittest.TestCase):
     def test_unreadable_origin_not_returned(self):
         r = adapt_ocr(_raw("SHELL", [_c("棉", "100%")], {"raw_text": "MADE IN", "status": "待确认"}), SECTION_MAP)
         self.assertIsNone(r["origin"])
+        self.assertEqual((r["origin_status"], r["origin_raw"]), ("待确认", "MADE IN"))
 
 
 if __name__ == "__main__":

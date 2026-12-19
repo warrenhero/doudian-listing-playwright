@@ -135,7 +135,11 @@ class Tests(unittest.TestCase):
   e,a=verification();a['published']=True
   with self.assertRaises(g.GuardError):g.verify(e,a)
  def test_portable_skill(self):
-  files=[p for d in (HERE.parent, REF) for p in d.glob('*') if p.is_file() and p.suffix in ('.md','.json','.py') and not p.name.startswith('test_')]
+  files=[p for root in (HERE, REF) for p in root.rglob('*')
+         if p.is_file() and p.suffix in ('.md','.json','.py')
+         and not p.name.startswith('test_')
+         and '__pycache__' not in p.parts and '.pytest_cache' not in p.parts]
+  self.assertGreater(len(files), 0)
   content='\n'.join(p.read_text(encoding='utf-8') for p in files)
   self.assertNotIn('/Users/',content)
   self.assertNotIn('reczz',content)

@@ -25,7 +25,7 @@ python scripts/prep/cli/check_env.py
 | lark-cli 已登录 | `lark-cli api GET authen/v1/user_info --as user` | block：引导 `lark-cli auth login` |
 | Base 可访问 | 有绑定/模板 Base 时 `lark-cli base +table-list` | 未绑定：warning（首次运行自动建模板与该款 Base）；已绑定但不可访问：block |
 | openpyxl | `import openpyxl` | block：无法读 ERP xlsx |
-| Pillow | `import PIL` | warning：看图直接用原片，可能超时 |
+| Pillow | `import PIL` | A 段 warning：看图直接用原片，可能超时；B 段图片校验/适配必需，缺失会报错 |
 | Playwright MCP | 宿主能力探测（脚本输出 `unknown`） | block：B 段无法上传，提示在 Claude Code 里启用 playwright |
 | 豆包 OCR 技能 | 宿主能力探测（脚本输出 `unknown`） | warning：水洗标只能靠 ERP 面料成分 |
 | 网络 | 访问抖店域名 | warning |
@@ -101,7 +101,7 @@ python scripts/prep/cli/rerun.py --folder F --style-code <ERP 款式编码> --mo
 
 - 全量重跑保留 `草稿ID`，B 段据此打开同一份草稿更新，不新建重复草稿。
 - 只在旧 Base 完成过的款（`source=legacy`）：**不跑** `rerun --mode full`（新表本来就是空的，没有状态可复位）。`bootstrap --style-code/--folder` 新建该款独立 Base 后正常跑 A 段；`ingest_erp` 建出商品行后，把旧记录的 `草稿ID`/`草稿URL` 写进该行，再继续 A 段与 B 段。
-- 重跑复位只清状态（`收集完成`/`已确认`/`草稿状态`），不删字段行、流水或 Base。
+- 重跑复位只清状态（`收集完成`/`已确认`/`草稿状态`），不删字段行、流水或 Base。`--mode full` 另记一条「看图复位」流水（旧「看图完成」流水原样保留），使 `batch_status` 回到 `run_vision` 重新看图。
 
 `F` 的目录约定见下。所有脚本在本 Skill 根目录下运行；A 段脚本在 `scripts/prep/cli/`，B 段脚本在 `scripts/draft/`。每个脚本向 stdout 输出一行 JSON；非 0 退出时原因在 stderr，照原因告诉用户，不要自己绕过。
 
@@ -185,7 +185,7 @@ python scripts/prep/cli/gen_field_rules.py --categories references/draft/categor
    b. **类目**（`needs_vision` 为 true 时）：看副本 `category` 第一张，提示词 `references/prep/category-vision-prompt.md`，回复存文件后 `python scripts/prep/cli/apply_vision.py --product R --category-vision <文件>`。
    c. **水洗标 OCR**：调用豆包技能 **"图片OCR验证"**，指令照 `references/prep/washlabel-prompt.md`，每次只传一张，最多试 3 张（以 `make_vision_proxy.py` 实际输出为准）；回复存文件后 `python scripts/prep/cli/apply_ocr.py --product R --washlabel <文件>`。
    d. **看图**：看副本 `vision`（≤5 张，逐张 Read），提示词 `references/prep/vision-prompt.md`，回复存文件后 `python scripts/prep/cli/apply_vision.py --product R --vision <文件>`。
-5. **默认值**：`python scripts/prep/cli/apply_defaults.py --product R`。全类目通用意图：品牌（`ANGE QUYANG`）、包邮（默认「包邮」）；`intents.json` 配置了类目专属意图的类目（卫衣/半身裙/针织衫）另直接填厚度（常规款）、适用年龄（18岁以上）、适用季节（秋冬）、适用人群等；其他类目只套通用品牌与包邮，不硬套年龄/季节/厚度。不填流行元素/加大码/下摆/含填充物。B 段建 job 时，类目有「厚度」选项且无已确认值的，仍按平台默认兜底填「常规款」。
+5. **默认值**：`python scripts/prep/cli/apply_defaults.py --product R`。全类目通用意图：品牌（`ANGE QUYANG`）、包邮（默认「包邮」）；`intents.json` 按类目 cid 配置了专属意图的类目（当前为女装卫衣 `1000003351`、女装半身裙 `1000003347`、女装针织衫/毛衣/羊毛衫 `1000008296`）另直接填厚度（常规款）、适用年龄（18岁以上）、适用季节（秋冬）、适用人群等；同名叶子的男装/童装类目及其他类目只套通用品牌与包邮，不硬套年龄/季节/厚度。不填流行元素/加大码/下摆/含填充物。B 段建 job 时，类目有「厚度」选项且无已确认值的，仍按平台默认兜底填「常规款」。
 6. **弹力**：`python scripts/prep/cli/derive_stretch.py --product R`。
 7. **颜色归一**：`python scripts/prep/cli/normalize_colors.py --product R`（类目 cid 默认从商品「类目」字段行读取，也可用 `--category <cid>` 显式指定）。ERP 颜色名按 `resources/config/color-alias.json` 一一映射到类目标准色（米白→米白色）；单色不做模糊匹配、不自动新建自定义颜色。**双色拼接**（`黑色/杏色`、`海军蓝／象牙白`）逐段映射后拼成 `A/B`：命中类目选项直接用；未命中但类目颜色维度 `allow_custom=true` 且 `disable_add=false` 时作为自定义色放行（返回 `custom[]`，B 段会新建该规格值）；`disable_add=true` 的类目仍进 `pending`。可先加 `--dry-run` 只看计划。有 `pending`（未命中/缺编码/缺颜色）或写回 `failed` 时脚本非 0 退出：**停下把清单报给用户，在 Base「SKU图片明细」改原值后重跑**，不要带着未归一颜色继续，也不要让自动确认放行。
 8. **图序与白底图**：`python scripts/prep/cli/plan_media.py --product R --folder F`。商详固定 8 步：尺码图 → 主图 → 提示图 → 细节图 → 售后图 → 2.售前须知 → 3.洗护方式 → 养护图。图序写到 `02_图片处理/01_识别/media-plan.json`；通用图只记路径：B 段按本款 `03_成图/<同名目录>/`（本地覆盖）→ `商品素材库/_通用图/` → `resources/shared/` 解析（售后图优先本款 `03_成图/售后图/`，其次 `_通用图/售后图/`，无 shared 兜底）。
@@ -245,8 +245,8 @@ python scripts/prep/cli/wait_confirm.py --batch-no <style_code> --auto-confirm-a
 ### 取数（该款 Base）
 
 - 先定位该款 Base：`python scripts/draft/resolve_base.py --style-code <style_code> --folder F`，用返回的 `base_token`。
-- `base_input.load_confirmed(...)`：正常跑法不变；重跑（用户选了全量重跑或只重跑 B）用 `allow_rerun=True`，允许读取「草稿已保存」的款，并在输出里带上 `draft_id`。
-- 重跑进入填充用 `base_writeback.begin_update`（允许已有草稿ID，只置「填充中」）；`草稿状态=未知` 仍然拒绝，只读恢复。
+- 读已确认款：`python scripts/draft/base_input.py --base-token <T> --batch-no <style_code> [--style-key <款式键>] [--allow-rerun]`，输出一行 JSON（不带 `--style-key` 为数组，带上则只输出该款单款对象）；`load_confirmed(...)` 库函数仍可用。重跑（用户选了全量重跑或只重跑 B）加 `--allow-rerun`（库调用 `allow_rerun=True`），允许读取「草稿已保存」的款并带出 `draft_id`。
+- 回写草稿状态：`python scripts/draft/base_writeback.py begin --base-token <T> --product <R>` 进入填充；明确重跑加 `--update`（对应 `begin_update`，允许已有草稿ID，只置「填充中」）；`草稿状态=未知` 仍然拒绝，只读恢复。保存后用同一脚本 `finish --base-token <T> --product <R> [--draft-id D] [--diff-summary 无差异] [--seconds 秒] [--failed 失败JSON文件或数组]` 按 `finish_result` 写终态；另有 `blocked --reason <原因>`、`unknown`。
 
 ### 重跑时更新已有草稿
 
@@ -261,7 +261,7 @@ python scripts/prep/cli/wait_confirm.py --batch-no <style_code> --auto-confirm-a
 ### 执行顺序
 
 1. 用 Playwright 打开抖店商品创建页（用户自己登录，不碰密码）；重跑按上节用 `draft_id` 打开已有草稿。
-2. 生成图片清单、job 并校验图片：先从 `load_confirmed` 单款 JSON 取 `facts['包邮']['value']`，运行 `python scripts/draft/fill_plan.py images --plan F/02_图片处理/01_识别/media-plan.json --folder F --postage <包邮|不包邮> --output <images.json>`：它把 `media-plan.json` 的 `main`、`main_3_4`、`white_bg`、`detail`、`spec_by_color` 解析为绝对路径，按包邮值取售后图（优先本款 `03_成图/售后图/`，缺则 `_通用图/售后图/`），并把 `care` 养护图接在 `detail` 末尾；售后图缺失或包邮值非法会直接报错。再运行 `python scripts/draft/fill_plan.py build --style <load_confirmed 单款 JSON> --category <类目字典> --images <images.json> --output <job.json>`（`--images` 必填，不要再手工拼相对路径）。job 为 **v2**：含 `colors`、`color_groups`、`color_group_map`、`spec_dims`、`skus[].color`、`custom_colors`，按颜色分组排序；旧版 job 一律重新 build，`render` 会拒绝。双色拼接等自定义颜色（不在类目标准选项、含 `/`、类目允许新增规格值）进入 `custom_colors`，由 `doudian_fill.js` 在颜色级联里点「新建」输入；`disable_add=true` 的类目仍报缺色 gap。类目没有颜色×尺码两个维度（如配饰无尺码款）时 `build` 直接报错。再跑 `python scripts/draft/check_images.py --job <job.json>`，`ok` 必须为 true —— 主图/白底图/规格图必须 1:1，主图3:4 必须 3:4，商详宽 620–1290、高 ≤2000、单张 <5MB；规格图缺某色会报「规格图缺 <颜色>」。不为 true 就停下，把 `issues` 报给用户，不要上传不合规的图。
+2. 生成图片清单、job 并校验图片：先从 `load_confirmed` 单款 JSON 取 `facts['包邮']['value']`，运行 `python scripts/draft/fill_plan.py images --plan F/02_图片处理/01_识别/media-plan.json --folder F --postage <包邮|不包邮> --output <images.json>`：它把 `media-plan.json` 的 `main`、`main_3_4`、`white_bg`、`detail`、`spec_by_color` 解析为绝对路径，按包邮值取售后图（优先本款 `03_成图/售后图/`，缺则 `_通用图/售后图/`），并把 `care` 养护图接在 `detail` 末尾；售后图缺失或包邮值非法会直接报错。再运行 `python scripts/draft/fill_plan.py build --style <load_confirmed 单款 JSON> --category <类目字典> --images <images.json> --output <job.json>`（`--images` 必填，不要再手工拼相对路径）。job 为 **v2**：含 `colors`、`color_groups`、`color_group_map`、`spec_dims`、`size_group_map`、`skus[].color`、`custom_colors`，按颜色分组排序；`size_group_map` 是尺码值→平台分组（如中国号型/均码/身形），`doudian_fill.js` 按组逐次级联，不再硬编码「中国码」。旧版 job 一律重新 build，`render` 会拒绝。`build` 产生 `gaps`（如缺 `草稿价`/`初始库存`、结构化字段形状不合法）时会写出 job、在 stderr 列出缺口并非 0 退出——先停下补齐，不要带 gap 继续渲染。双色拼接等自定义颜色（不在类目标准选项、含 `/`、类目允许新增规格值）进入 `custom_colors`，由 `doudian_fill.js` 在颜色级联里点「新建」输入；`disable_add=true` 的类目仍报缺色 gap。类目没有颜色×尺码两个维度（如配饰无尺码款）时 `build` 直接报错。再跑 `python scripts/draft/check_images.py --job <job.json>`，`ok` 必须为 true —— 主图/白底图/规格图必须 1:1，主图3:4 必须 3:4，商详宽 620–1290、高 ≤2000、单张 <5MB；规格图缺某色会报「规格图缺 <颜色>」。不为 true 就停下，把 `issues` 报给用户，不要上传不合规的图。
 3. 按 `images.json`（job 里的绝对路径）上传主图、主图3:4、白底图、商详图、规格图，顺序以 job 的 `images.main`/`images.detail` 为准（与 `media-plan.json` 的 `main`/`detail` 一致，售后图已按包邮值解析、养护图已接在商详末尾）。主图3:4 按 `main_3_4` 列表上传（成品，可能含补位的 1 张 `细节图3x4`、1 张 `模特尺码图3x4`），**不点平台「从 1:1 主图智能裁剪」**；缺图跳过该槽位并告警。规格图按 `spec_by_color` **逐色上传**，一色一张；缺某色先停下报缺口，不拿别的颜色顶替。多色款商详第 2 步仍为「组合图 + 每色主图」，顺序以 job 的 `images.detail` 为准。**缺几张就跳过几张，不要逐张询问用户「要不要补」**；全部传完一次性汇总缺口（如「主图 3 张、3:4 成品 1 张，缺 2 张槽位」），继续往下走。
 4. 批量填写字段：`python scripts/draft/fill_plan.py render --job <job.json> --mode fill ...`，用 `browser_run_code_unsafe` 执行生成的 JS。
 5. 对比回读，**按 Base 值修正差异，不询问用户**：0 是合法库存（不能被当作空值跳过），页面预填的库存、别名写法、顺序不同都算差异，直接重填再回读；页面回读与 Base 一致才算通过。只有 Base 本身没有可依据的值时才报告。

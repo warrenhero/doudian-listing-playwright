@@ -40,7 +40,7 @@ def apply(args, exec) -> dict:
     name, rules = rules_for(store, args.product)
     if rules is None:
         raise CliError(f"类目未定或缺字段规则文件（类目: {name or '待确认'}），先确定类目再套默认值")
-    intents = intents_for(name)
+    intents = intents_for(rules.get("category_id"))
     have = store.read_field_rows(args.product)
     filled = {k for k, r in have.items() if r.get("值") not in (None, "")}
 

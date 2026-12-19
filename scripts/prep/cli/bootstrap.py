@@ -193,14 +193,26 @@ def _warn_possible_duplicate(style_code: str, warnings: list[str]) -> None:
 
 def ensure_product_base(runner: LarkRunner, bp: dict, deploy: dict, exec, style_code: str,
                         folder: str | None, warnings: list[str],
-                        operator: str | None = None) -> tuple[str, str, str, dict]:
-    """确保这一款的独立 Base；返回 (token, key, source, calibrate_result)。"""
+                        operator: str | None = None, explicit: str | None = None) -> tuple[str, str, str, dict]:
+    """确保这一款的独立 Base；返回 (token, key, source, calibrate_result)。
+
+    显式给了 --base-token 时必须用它（校验可访问后绑定到该款），不再复制/接管别的 Base。
+    """
     key = Path(folder).name if folder else style_code
     binding = read_binding()
     entry = (binding.get("bases") or {}).get(key)
     token = entry.get("base_token") if isinstance(entry, dict) else entry
     source = "existing"
-    if not (token and base_alive(runner, token)):
+    if explicit:
+        if not base_alive(runner, explicit):
+            raise CliError(f"指定的 Base 不可访问：{explicit}")
+        if token != explicit:
+            bases = dict(binding.get("bases") or {})
+            bases[key] = {"style_code": style_code, "base_token": explicit,
+                          "base_url": get_base_url(runner, explicit)}
+            write_binding(bases=bases)
+        token, source = explicit, "explicit"
+    elif not (token and base_alive(runner, token)):
         token, source = adopt_or_copy(runner, bp, deploy, exec, style_code, key, warnings)
         bases = dict(binding.get("bases") or {})
         bases[key] = {"style_code": style_code, "base_token": token,
@@ -221,7 +233,8 @@ def bootstrap(args, exec, deploy) -> dict:
 
     if args.style_code:
         token, key, source, result = ensure_product_base(
-            runner, bp, deploy, exec, args.style_code, args.folder, warnings, args.operator)
+            runner, bp, deploy, exec, args.style_code, args.folder, warnings, args.operator,
+            explicit=args.base_token)
         return {"base_token": token, "style_code": args.style_code, "folder": args.folder,
                 "base_key": key, "source": source, "tables": CONTRACT["tables"],
                 "warnings": warnings, **result}

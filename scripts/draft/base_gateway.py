@@ -7,7 +7,7 @@ def read_rows(base,table,filter_json=None):
  while True:
   args=['lark-cli','base','+record-list','--base-token',base,'--table-id',table,'--as','user','--format','json','--limit','200','--offset',str(offset)]
   if filter_json is not None:args+=['--filter-json',json.dumps(filter_json,ensure_ascii=False)]
-  p=subprocess.run(args,capture_output=True,text=True)
+  p=subprocess.run(args,capture_output=True,text=True,encoding='utf-8')
   if p.returncode:raise BaseError(p.stderr)
   d=json.loads(p.stdout)
   if d.get('ok') is not True:raise BaseError(d)

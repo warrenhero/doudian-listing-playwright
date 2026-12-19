@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image
@@ -45,6 +46,17 @@ class SelectInputsTest(unittest.TestCase):
     def test_missing_dirs(self):
         r = vp.select_inputs({})
         self.assertEqual(r, {"category": [], "washlabel": [], "vision": []})
+
+
+class PromptDocTest(unittest.TestCase):
+    def test_category_prompt_matches_select_inputs_one_image(self):
+        root = Path(__file__).resolve().parents[4]
+        text = (root / "references" / "prep" / "category-vision-prompt.md").read_text(encoding="utf-8")
+        self.assertIn("只传 `主图/` 的第 1 张", text)
+        self.assertIn("共 1 张", text)
+        self.assertNotIn("共 2 张", text)
+        imgs = {"主图": ["主图/1.jpg", "主图/2.jpg"], "细节图": ["细节图/1.jpg"]}
+        self.assertEqual(vp.select_inputs(imgs)["category"], ["主图/1.jpg"])
 
 
 class BuildProxyTest(unittest.TestCase):

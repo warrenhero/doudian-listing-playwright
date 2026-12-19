@@ -89,7 +89,9 @@ class FieldFingerprintTest(unittest.TestCase):
         self.assertNotEqual(a, ff.field_fingerprint(spec2))
 
     def test_real_rule_files_self_match(self):
-        for f in (HERE.parent / 'references' / 'field-rules').glob('*.json'):
+        files = sorted((HERE.parents[1] / 'references' / 'draft' / 'field-rules').glob('*.json'))
+        self.assertGreater(len(files), 0)
+        for f in files:
             spec = json.loads(f.read_text(encoding='utf-8'))
             pg = [{'label': x['label'],
                    'type': 'multi' if x.get('multi') else ('single' if x['type'] == 'select' else x['type']),

@@ -19,7 +19,7 @@ from cli.batch_status import status as batch_status  # noqa: E402
 
 
 def auto_confirm(args, exec, products: list[dict]) -> None:
-    store = make_store(args.base_token, exec)
+    store = make_store(args.base_token, exec, style_code=args.batch_no)
     for p in products:
         if not p.get("confirmed"):
             store.set_product_flag(p["record_id"], "已确认", True)

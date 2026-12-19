@@ -50,6 +50,11 @@ class TestParse(ErpFixtureCase):
         res = parse_erp_workbook(self.path, load_mapping())
         self.assertEqual(res[0]["skus"][0]["merchant_code"], "00123")
 
+    def test_text_merchant_code_is_trimmed(self):
+        self.save([[None, "S1", " A01 ", "裙", "100%棉", "黑色;S", "裙"]])
+        res = parse_erp_workbook(self.path, load_mapping())
+        self.assertEqual(res[0]["skus"][0]["merchant_code"], "A01")
+
     def test_leading_zero_from_number_format(self):
         self.save([[None, "S1", 123, "裙", "100%棉", "黑色;S", "裙"]], fmt={"C2": "00000"})
         res = parse_erp_workbook(self.path, load_mapping())
@@ -161,6 +166,10 @@ class TestFabric(unittest.TestCase):
             {"section": "里料", "components": [
                 {"name": "棉", "percent": 70.0}, {"name": "锦纶", "percent": 30.0}]},
         ])
+
+    def test_explicit_label_wins_over_number_prefix(self):
+        res = parse_fabric_text("1.里料：100%涤纶\n2.面料：100%棉")
+        self.assertEqual([s["section"] for s in res], ["里料", "面料"])
 
     def test_unlabeled_mixed_splits_at_cumulative_hundred(self):
         res = parse_fabric_text("44.6%棉55.4%低弹丝65%棉30%涤纶5%氨纶")

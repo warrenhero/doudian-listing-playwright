@@ -11,10 +11,15 @@ def load_intents(path: Path = INTENTS_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def intents_for(category: str, path: Path = INTENTS_PATH) -> dict:
-    """类目专属意图覆盖 `"*"` 通用意图（如全类目品牌）；无专属规则的类目也能套通用默认值。"""
+def intents_for(cid: str | int | None, path: Path = INTENTS_PATH) -> dict:
+    """`"*"` 通用意图 + 按类目 cid 配置的专属意图。
+
+    专属意图只按 cid 匹配，不按叶子名：同名叶子（童装/男装/女装的「卫衣」「半身裙」）选项不同，
+    按名字套用会把女装默认值写进别的类目。
+    """
     data = load_intents(path)
-    return {**(data.get("*") or {}), **(data.get(category) or {})}
+    specific = data.get(str(cid)) if cid not in (None, "") else None
+    return {**(data.get("*") or {}), **(specific or {})}
 
 
 def resolve_intent(spec: dict, rule: dict | None) -> dict:

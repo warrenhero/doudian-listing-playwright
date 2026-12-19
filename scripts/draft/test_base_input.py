@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic tests for base_input. read_rows is injected; no Lark access."""
-import importlib.util, json, unittest
+import contextlib, importlib.util, io, json, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,7 +39,7 @@ def product(rid='p1', data='已确认', draft='未开始', key='S1'):
 
 class Tests(unittest.TestCase):
     def test_unconfirmed_product_excluded_and_raises(self):
-        rd = make_reader([product(data='待确认')], [], [])
+        rd = contract_reader([product(data='待确认')], [], [])
         with self.assertRaises(bi.NotConfirmed) as cm:
             bi.load_confirmed('tok', TABLES, 'B1', read_rows=rd)
         self.assertIn('S1', str(cm.exception))
@@ -107,6 +107,26 @@ class Tests(unittest.TestCase):
         v = '{"XS": {"最小": 80, "最大": 95}}'
         self.assertEqual(bi.facts_from_rows([frow('r1', '体重区间', v)])['体重区间']['value'], {'XS': {'最小': 80, '最大': 95}})
 
+    def test_plain_text_height_becomes_gap_not_string_fact(self):
+        self.assertEqual(bi.facts_from_rows([frow('r1', '身高', '155-175')]), {})
+        with self.assertRaises(ValueError):
+            bi.normalize_value('身高', '155-175')
+
+    def test_malformed_weight_or_shipping_becomes_gap(self):
+        for key, raw in (('体重区间', '155-175'), ('体重区间', '{"XS": "80-95"}'),
+                         ('体重区间', '[155, 175]'), ('首次上新现货发货时间', '48'),
+                         ('首次上新现货发货时间', '{"小时": "48"}'), ('身高', '[155]'),
+                         ('身高', '[true, 175]')):
+            self.assertEqual(bi.facts_from_rows([frow('r1', key, raw)]), {}, (key, raw))
+
+    def test_valid_shapes_still_pass(self):
+        rows = [frow('r1', '身高', '[155, 175]'), frow('r2', '体重区间', '{"XS": {"最小": 80, "最大": 95}}'),
+                frow('r3', '首次上新现货发货时间', '{"小时": 48}')]
+        facts = bi.facts_from_rows(rows)
+        self.assertEqual(facts['身高']['value'], [155, 175])
+        self.assertEqual(facts['体重区间']['value'], {'XS': {'最小': 80, '最大': 95}})
+        self.assertEqual(facts['首次上新现货发货时间']['value'], {'小时': 48})
+
     def test_empty_source_filled_row_is_manual(self):
         r = frow('r1', 'k', 'v')
         r['来源'] = None
@@ -171,6 +191,56 @@ class Tests(unittest.TestCase):
         res = g.plan(pkt)
         self.assertFalse(res.get('hard_blocks'))
         self.assertEqual({a['field'] for a in res['allowed_fields']}, {'neck', 'note'})
+
+
+def contract_reader(products, fields, skus, shop='虚构测试店'):
+    rd = make_reader(products, fields, skus, shop)
+    t = bi.CONTRACT['tables']
+    names = {t['batches']: 'tB', t['products']: 'tP', t['fields']: 'tF', t['sku_images']: 'tS'}
+    return lambda base, table, flt=None: rd(base, names.get(table, table), flt)
+
+
+class CliTests(unittest.TestCase):
+    def _run(self, argv, rd):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = bi.main(argv, read_rows=rd)
+        text = out.getvalue().strip()
+        return code, (json.loads(text) if text else None), err.getvalue()
+
+    def test_lists_confirmed_products_as_one_line_json(self):
+        rd = contract_reader([product()], [frow('r1', 'k', 'v')], [])
+        code, data, err = self._run(['--base-token', 'tok', '--batch-no', 'B1'], rd)
+        self.assertEqual(code, 0, err)
+        self.assertIsInstance(data, list)
+        self.assertEqual((data[0]['style_key'], data[0]['facts']['k']['value']), ('S1', 'v'))
+
+    def test_style_key_outputs_single_product_object(self):
+        rd = contract_reader([product(), product('p2', key='S2')], [], [])
+        code, data, err = self._run(['--base-token', 'tok', '--batch-no', 'B1', '--style-key', 'S2'], rd)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((data['style_key'], data['product_rid']), ('S2', 'p2'))
+
+    def test_missing_style_key_fails_with_stderr(self):
+        rd = contract_reader([product()], [], [])
+        code, data, err = self._run(['--base-token', 'tok', '--batch-no', 'B1', '--style-key', 'NOPE'], rd)
+        self.assertEqual(code, 1)
+        self.assertIsNone(data)
+        self.assertIn('NOPE', err)
+
+    def test_not_confirmed_returns_nonzero_without_stdout_json(self):
+        rd = contract_reader([product(data='待确认')], [], [])
+        code, data, err = self._run(['--base-token', 'tok', '--batch-no', 'B1'], rd)
+        self.assertEqual(code, 1)
+        self.assertIsNone(data)
+        self.assertIn('NotConfirmed', err)
+
+    def test_allow_rerun_flag_reads_saved_product(self):
+        p = dict(product(draft='草稿已保存'), 草稿ID='D1')
+        rd = contract_reader([p], [], [])
+        code, data, err = self._run(['--base-token', 'tok', '--batch-no', 'B1', '--allow-rerun'], rd)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data[0]['draft_id'], 'D1')
 
 
 class ContractPathTest(unittest.TestCase):
