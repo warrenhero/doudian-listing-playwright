@@ -1,4 +1,4 @@
-"""看图/OCR 上传副本：python scripts/cli/make_vision_proxy.py --folder F [--tier 0|1|2]
+"""看图/OCR 上传副本：python scripts/prep/cli/make_vision_proxy.py --folder F [--tier 0|1|2]
 
 按用途选图（类目=主图首张、水洗标≤3、看图≤5），生成适度缩小的 JPEG 副本到
 <F>/02_图片处理/04_加工中间/vision/，输出绝对路径供宿主 Read。原件不改；副本只在本机。

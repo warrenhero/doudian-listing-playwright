@@ -139,9 +139,9 @@ class Tests(unittest.TestCase):
   content='\n'.join(p.read_text(encoding='utf-8') for p in files)
   self.assertNotIn('/Users/',content)
   self.assertNotIn('reczz',content)
-  receiver=json.loads((REF/'feedback-receiver.json').read_text())
+  receiver=json.loads((REF/'feedback-receiver.json').read_text(encoding='utf-8'))
   self.assertTrue(receiver['no_customer_base_binding'])
   self.assertFalse(receiver['default_enabled'])
  def test_schema_primary(self):
-  schema=json.loads((REF/'lab-base-schema.json').read_text());self.assertTrue(all(t['fields'][0]['type']=='text' for t in schema['tables'].values()))
+  schema=json.loads((REF/'lab-base-schema.json').read_text(encoding='utf-8'));self.assertTrue(all(t['fields'][0]['type']=='text' for t in schema['tables'].values()))
 if __name__=='__main__':unittest.main(verbosity=2)

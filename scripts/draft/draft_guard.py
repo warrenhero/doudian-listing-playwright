@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """Offline draft-only planning/verification. No browser, Lark, approval or publishing."""
 import argparse, copy, hashlib, json, re, sys
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))

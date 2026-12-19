@@ -1,3 +1,4 @@
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """Field fingerprint: stop writing when the Doudian page no longer matches the field rules. Pure functions."""
 import hashlib
 import json

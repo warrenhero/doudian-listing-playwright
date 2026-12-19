@@ -1,4 +1,13 @@
 {
+  "*": {
+    "品牌": {
+      "intent": "ANGE QUYANG",
+      "candidates": [
+        "ANGE QUYANG"
+      ],
+      "direct": true
+    }
+  },
   "卫衣": {
     "品牌": {
       "intent": "ANGE QUYANG",

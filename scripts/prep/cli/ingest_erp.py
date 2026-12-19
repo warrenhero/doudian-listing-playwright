@@ -1,4 +1,4 @@
-"""读 ERP 入 Base：python scripts/cli/ingest_erp.py --folder F [--shop 店铺] [--operator <open_id>] [--base-token T]
+"""读 ERP 入 Base：python scripts/prep/cli/ingest_erp.py --folder F [--shop 店铺] [--operator <open_id>] [--base-token T]
 
 --operator 缺省 = 当前 lark-cli 登录用户；--base-token 缺省 = bootstrap 记下的 Base。
 

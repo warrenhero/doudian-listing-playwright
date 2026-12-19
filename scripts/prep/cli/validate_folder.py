@@ -1,4 +1,4 @@
-"""开跑前校验项目文件夹：python scripts/cli/validate_folder.py --folder <项目文件夹>
+"""开跑前校验项目文件夹：python scripts/prep/cli/validate_folder.py --folder <项目文件夹>
 
 输出 FolderReport 的 JSON；有阻塞项时非 0 退出，阻塞原因写 stderr。
 """

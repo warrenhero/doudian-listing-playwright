@@ -1,4 +1,4 @@
-"""弹力按主面料成分推算：python scripts/cli/derive_stretch.py --base-token T --product <rid>
+"""弹力按主面料成分推算：python scripts/prep/cli/derive_stretch.py --base-token T --product <rid>
 
 不是默认值：依据 面料材质 行（水洗标 OCR 或 ERP）的成分，来源沿用该行的来源，证据写推算依据。
 判定口径见 core/stretch.py（只填 无弹力/微弹力，不确定 → 待确认）。已有值的行不覆盖；

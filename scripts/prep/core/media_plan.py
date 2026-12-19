@@ -64,9 +64,10 @@ def match_spec_by_color(files, colors):
     return mapping, gaps
 
 
-def plan_media(images, care, shared, *, care_root=None, colors=None):
+def plan_media(images, care, shared, *, care_root=None, care_roots=None, colors=None):
     """images: folder.py 的 images（相对款目录的路径）；shared: 通用图绝对路径；
-    care: care-map 命中的文件名列表（首页 + 材质图）；care_root: 通用库养护图目录；
+    care: care-map 命中的文件名列表（首页 + 材质图）；
+    care_roots: 养护图查找目录列表（本款覆盖 -> 通用库 -> 技能自带），care_root 为单目录兼容写法；
     colors: 本款颜色，用于把 规格图/ 映射到每个颜色。
     """
     skipped = []
@@ -116,14 +117,18 @@ def plan_media(images, care, shared, *, care_root=None, colors=None):
         else:
             skipped.append(key)
 
-    # 8 养护图：材质命中时首页 + 材质图，只在通用库里取
+    # 8 养护图：材质命中时首页 + 材质图；按本款覆盖 -> 通用库 -> 技能自带顺序查找，缺一张就整套跳过
+    roots = [Path(r) for r in (care_roots if care_roots is not None else [care_root]) if r]
     care_items = []
-    for name in care or []:
-        p = Path(care_root) / name if care_root else None
-        if p and p.is_file():
+    if care:
+        for name in care:
+            p = next((r / name for r in roots if (r / name).is_file()), None)
+            if p is None:
+                care_items = []
+                break
             care_items.append({"src": "shared", "path": str(p)})
-    if care and not care_items:
-        skipped.append("养护图")
+        if not care_items:
+            skipped.append("养护图")
 
     return {
         "main": main,

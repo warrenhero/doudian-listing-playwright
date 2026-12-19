@@ -1,11 +1,12 @@
-"""图片编排：python scripts/cli/plan_media.py --base-token T --product <rid> --folder F
+"""图片编排：python scripts/prep/cli/plan_media.py --base-token T --product <rid> --folder F
 
 按 `03_成图/`（缺则回退 `01_原始资料/`）的图片 + 面料材质（主材质 → 养护图）+
 通用图库（提示图、售前须知、洗护方式；售后图由 B 段按包邮字段选）
 生成主图与商详图序，写到本地 `F/02_图片处理/01_识别/media-plan.json` 并输出。不上传任何图片；
 跳过的图（如缺细节图/模特尺码图）回写到商品表"图片待补说明"。
 
-通用图只记路径，不复制：优先取款目录同级的 `_通用图/`，缺失时回退技能自带的 `resources/shared/`；
+通用图只记路径，不复制：本款 `03_成图/<同名目录>/` 有同名文件时优先用本款的（本地覆盖），
+否则取款目录同级的 `_通用图/`，缺失时回退技能自带的 `resources/shared/`（养护图同样回退）：
 两边都没有的图记跳过并在「图片待补说明」里告警，不拿别的图顶替。
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cli._common import COMMON_DIR, IDENTIFY_DIR, SHARED, CliError, load_config, make_store, run  # noqa: E402
+from cli._common import COMMON_DIR, FINAL_DIR, IDENTIFY_DIR, SHARED, CliError, load_config, make_store, run  # noqa: E402
 from cli.generate_title import material_of  # noqa: E402
 from core.care import pick_care_images  # noqa: E402
 from core.media_plan import plan_media  # noqa: E402
@@ -53,6 +54,10 @@ def _one(value) -> str:
 
 
 def common_image(folder: str, use: str) -> Path | None:
+    """查找顺序：本款 03_成图/<同名目录>/同名文件（本地覆盖）-> _通用图/ -> 技能自带 shared。"""
+    local = Path(folder).resolve() / FINAL_DIR / use / Path(COMMON_FILES[use]).name
+    if local.is_file():
+        return local
     root = common_root(folder)
     if root:
         p = root / COMMON_FILES[use]
@@ -69,12 +74,16 @@ def build(args, exec) -> dict:
     material = material_of(store, args.product)
     care = pick_care_images(material, load_config("care-map.json"))
     shared = {use: str(p) for use in COMMON_FILES if (p := common_image(args.folder, use))}
-    care_root = common_root(args.folder) / "养护图" if common_root(args.folder) else None
+    care_roots = [Path(args.folder).resolve() / FINAL_DIR / "养护图"]
+    common = common_root(args.folder)
+    if common:
+        care_roots.append(common / "养护图")
+    care_roots.append(SHARED / "养护图")
     colors = list(dict.fromkeys(
         c for r in store.read_skus(args.product) if (c := _one(r.get("颜色")))
     ))
     plan = plan_media(validate_folder(args.folder).images, care, shared,
-                      care_root=care_root, colors=colors)
+                      care_roots=care_roots, colors=colors)
 
     out_dir = Path(args.folder) / IDENTIFY_DIR
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -32,12 +32,21 @@ yarn-error.log*
 pnpm-debug.log*
 .pnpm-store/
 
+# ===== Playwright 产物 / 浏览器状态 =====
+.playwright-mcp/
+playwright-report/
+test-results/
+blob-report/
+playwright/.auth/
+storage_state*.json
+
 # ===== 临时文件 / 运行产物 =====
 .tmp/
-.playwright-mcp/
 .lark_payload/
 _draft_job/
 _处理结果/
+output/scratch/
+*.tmp
 *.log
 *.log.*
 tmp/
@@ -46,12 +55,14 @@ temp/
 *.swp
 *.swo
 *~
-# 崩溃转储
 *.stackdump
-# 根目录下的飞书 Base 导出快照、Playwright 截图
+# 根目录下的飞书 Base 导出快照、调试截图（Playwright 等）
 /tbl*.ndjson
 /tbl*.manifest.json
 /create-page-layout.png
+/live_*.png
+/guide_preview_*.png
+/apitest_*.png
 
 # ===== Office 临时锁文件 =====
 ~$*.docx
@@ -97,12 +108,3 @@ docs/test/商品素材库/
 
 # ===== 商品图出图参考（体积大，本地参考素材，不纳入版本管理） =====
 docs/商品图出图参考/
-
-# ===== 草稿任务目录（本地工作产物，不纳入版本管理） =====
-_draft_job/
-
-# ===== 临时草稿脚本（本地工作产物，不纳入版本管理） =====
-output/scratch/
-
-# ===== 崩溃转储 =====
-*.stackdump

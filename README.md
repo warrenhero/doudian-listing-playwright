@@ -38,7 +38,7 @@
 | 读 ERP | `scripts/prep/cli/ingest_erp.py` | 「SKU图片明细」、商品记录 |
 | 登记素材 | `scripts/prep/cli/register_assets.py` | 路径 + sha256，图片原件不入库 |
 | 识别 | `make_vision_proxy.py` → 类目 / 水洗标 OCR / 看图 → `apply_vision.py`、`apply_ocr.py` | 类目、材质、字段置信度 |
-| 默认值 | `scripts/prep/cli/apply_defaults.py` | 品牌、厚度、年龄、季节、包邮 |
+| 默认值 | `scripts/prep/cli/apply_defaults.py` | 全类目品牌、包邮；卫衣/半身裙/针织衫另有厚度/年龄/季节等类目意图 |
 | 弹力 | `scripts/prep/cli/derive_stretch.py` | 弹力字段 |
 | 颜色归一 | `scripts/prep/cli/normalize_colors.py` | ERP 颜色名 → 类目标准色，写回「SKU图片明细」 |
 | 图序 | `scripts/prep/cli/plan_media.py` | `02_图片处理/01_识别/media-plan.json` |
@@ -51,7 +51,8 @@
 
 | 步骤 | 脚本/文档 | 说明 |
 |---|---|---|
-| 生成 job | `scripts/draft/fill_plan.py build` | 单款 JSON + 类目字典 + 图片清单 |
+| 解析图片清单 | `scripts/draft/fill_plan.py images` | `media-plan.json` + 包邮值 → 绝对路径 `images.json`（含售后/养护图） |
+| 生成 job | `scripts/draft/fill_plan.py build` | 单款 JSON + 类目字典 + `images.json` |
 | 图片预检 | `scripts/draft/check_images.py` | 比例、尺寸、大小、文件存在 |
 | 填字段 | `fill_plan.py render --mode fill` | 生成 JS，用 Playwright 执行 |
 | 清场 | `fill_plan.py render --mode clear` | `still_filled` 必须为空 |
@@ -59,6 +60,8 @@
 | 回读 | 从草稿箱重开 | 独立核对字段与图片 |
 
 页面控件规则见 `references/draft/browser-draft.md`、`doudian-controls.md`，草稿策略见 `draft-policy.md`。
+
+B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.py`、`save_draft.js`、`close_overlays.js`、`resolve_base.py`、`base_input.py`、`base_writeback.py`、`base_gateway.py`、`fit_product_image.py`、`run_timing.py`。其余 `scripts/draft/` 下的 `draft_guard.py`、`control_engine.py`、`declarative_rules.py`、`business_rules.py`、`feedback_guard.py`、`field_fingerprint.py`、`size_media_rules.py`、`material_parts.py`、`render_size_chart.py`、`check_environment.py` 及对应旧文档（`input-contract.md`、`control-engine.md`、`data-driven-engine.md`、`rule-experiment.md`、`ask-field-rule.md`、`customer-base.md`、`customer-qna-review.md`）是历史实验链路，保留供测试/参考，不在当前 SKILL.md 主流程中。
 
 ## 目录
 
@@ -70,6 +73,7 @@
 | `references/prep/` | A 段提示词（类目/水洗标/看图）、字段规则、流程文档 |
 | `references/draft/` | B 段控件说明、类目字典、字段规则、变更记录 |
 | `resources/config/` | 运行配置：契约、部署、规则种子、材质映射、服装叶子类目分组 `common-categories.json`（180 个）、颜色别名 `color-alias.json`、类目索引、素材库根目录 `workspace.json` |
+| `resources/config/base-contract.json` | Base 契约唯一真源（A/B 两段共用） |
 | `resources/template/` | Base 蓝图与托管 workflow 模板 |
 | `resources/examples/` | 水洗标与字段规则样例 |
 | `resources/shared/` | 技能自带的通用图（提示图、售前须知、洗护方式、养护图 4 张） |
@@ -116,7 +120,7 @@
 
 **回读差异**：一律按 Base 值修正后重读，不拿差异询问用户。库存 `0` 是合法值，不能被当作空值跳过（页面残留的旧库存会被覆盖）。
 
-**通用图**：提示图、售前须知、洗护方式、养护图优先取 `_通用图/`，缺项回退 `resources/shared/`；售后图没有兜底，必须自备 `有运费险.jpg`、`无运费险.jpg`。两边都没有的图记 `skipped` 并写入「图片待补说明」，不拿别的图顶替。
+**通用图**：提示图、售前须知、洗护方式、养护图查找顺序为本款 `03_成图/<同名目录>/` 同名文件（本地覆盖）→ `_通用图/` → `resources/shared/`（养护图须首页与材质图都找到才带整套）；售后图本款 `03_成图/售后图/` 优先，其次 `_通用图/售后图/`，没有兜底。提示图、售前须知、洗护方式、养护图两边都没有的图记 `skipped` 并写入「图片待补说明」，不拿别的图顶替；售后图两边都没有时 `fill_plan.py images` 直接报错停下（先补图再重跑）。
 
 **上传前校验**：主图/白底图 1:1、主图 3:4 为 3:4（偏差 >1% 判不合规）、商详宽 620–1290 / 高 ≤2000 / 单张 <5MB。`ok=false` 就停下报 `issues`，不硬传。
 
@@ -127,7 +131,7 @@
 | 依赖 | 用途 | 缺失影响 |
 |---|---|---|
 | `lark-cli` 已安装并登录 | Base 读写、发送确认通知 | block |
-| 飞书 Base 可访问 | 该款 Base 的字段与商品记录 | warning（首次运行会自动建模板与该款 Base） |
+| 飞书 Base 可访问 | 该款 Base 的字段与商品记录 | 未绑定：warning（首次运行自动建模板与该款 Base）；已绑定但不可访问：block |
 | `openpyxl` | 读 ERP xlsx | block |
 | `Pillow` | 看图、缩放副本、比例校验 | warning（可能超时/校验失效） |
 | Playwright MCP | B 段操作抖店页面 | block（B 段无法执行） |
@@ -145,8 +149,8 @@ cd scripts/prep && python -m pytest tests
 # B 段（Windows 需 UTF-8 模式）
 cd scripts/draft && PYTHONUTF8=1 python -m pytest .
 
-# 契约同步
-cd output/skill && python -m pytest tests
+# 全量（技能根目录）
+python -m pytest
 ```
 
 ## 数据与安全边界
@@ -154,7 +158,7 @@ cd output/skill && python -m pytest tests
 1. 客户原始资料只留在本机；唯一例外是看图、水洗标 OCR 时把图片发给豆包模型。
 2. 飞书 Base 只存结构化字段、本地相对路径与 sha256，不存图片原件。
 3. 抖店登录、验证码由用户本人完成，技能不接触密码、不读 Cookie。
-4. 「已确认」只由运营在 Base 勾选，技能永远不勾。
+4. 「已确认」默认只由运营在 Base 勾选；只有显式传 `--auto-confirm-after` 时，脚本才会在超时无人操作后自动确认（仅解锁建草稿，不发布）。
 5. 只建草稿，不发布、不删除草稿、不改正式商品。
 
 ## 版本变更记录

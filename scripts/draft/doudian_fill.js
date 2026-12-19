@@ -28,6 +28,9 @@ async (page) => {
   };
   const pause = (ms = 300) => p.waitForTimeout(ms);
   const quick = { timeout: 20000 };
+  // 值来自 Base/ERP，可能含正则或属性选择器特殊字符，拼接前必须转义。
+  const escapeRe = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cssAttr = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   // 2026-12-03 实测：AI 智能填写助手出现后，页面滚动容器会让 Playwright 的 scrollIntoViewIfNeeded 永久卡住
   // （click 日志停在 "scrolling into view if needed"，20s 超时，整页所有字段都点不动）。
   // 统一用 DOM 事件点击绕过可操作性/滚动检查；文本输入仍用 fill()（不受影响）。
@@ -175,7 +178,7 @@ async (page) => {
   // create=true: when no exact option exists, click the platform's「新建」option for this value.
   const pick = async (label, value, create = false) => {
     const dd = await dropdownFor(label);
-    const exact = dd.locator(`.ecom-g-select-item-option[title="${value}"]`)
+    const exact = dd.locator(`.ecom-g-select-item-option[title="${cssAttr(value)}"]`)
       .or(dd.locator('.ecom-g-select-tree-title').getByText(value, { exact: true }));
     if (!(await exact.count())) {
       // searchable and virtual lists render the option only after typing.
@@ -225,7 +228,7 @@ async (page) => {
         await dd.locator('input[placeholder="请输入自定义属性"]').first().fill(value, quick);
         await jsClick(dd.locator('img[alt="确认"]'));
         await pause();
-        const created = dd.locator(`.ecom-g-select-item-option[title="${value}"]`)
+        const created = dd.locator(`.ecom-g-select-item-option[title="${cssAttr(value)}"]`)
           .or(dd.locator(`.ecom-g-select-tree-title`).getByText(value, { exact: true }));
         if (await created.count()) {
           await jsClick(created);
@@ -345,7 +348,7 @@ async (page) => {
       const option = pop.locator('.aurora-dorami-composition-select-option-label').getByText(name, { exact: true });
       if (await option.count()) {
         await jsClick(option);
-      } else { // source name verbatim through the normal create entry (references/material-parts.md)
+      } else { // source name verbatim through the normal create entry (references/draft/material-parts.md)
         // 「新建材质」只在搜索无结果时出现，且普通 click 不触发：必须派发 pointer+mouse 事件序列。
         await pop.locator('.aurora-dorami-composition-select-create').evaluate((n) => {
           const o = { bubbles: true, cancelable: true, view: window };
@@ -391,7 +394,8 @@ async (page) => {
     return p.locator('.ecom-g-cascader-menus').last();
   };
   // 双色拼接等自定义规格值：级联弹层里没有该选项时，点弹层内的「+新建<维度>」入口并输入值。
-  // 入口/输入框沿用普通字段新建的 DOM 约定（2026-12-03 实测），规格级联内需实跑验证。
+  // 入口/输入框沿用普通字段新建的 DOM 约定（2026-12-03 实测）；规格级联内的自定义色新建
+  // 尚未在真实多色草稿上完整实跑，首次真机执行必须人工观察此步并核对回读结果。
   const createCascaderValue = async (pop, dimension, value) => {
     const findBox = () => pop.locator('input[placeholder="请输入自定义属性"]');
     if (!(await findBox().count())) {
@@ -430,25 +434,26 @@ async (page) => {
       await jsClick(picker);
     } else if (openWith) {
       const chip = p.locator('[attr-field-id="商品规格"] .ecom-g-cascader-picker')
-        .filter({ hasText: new RegExp(`^${openWith}$`) }).first();
+        .filter({ hasText: new RegExp(`^${escapeRe(openWith)}$`) }).first();
       if (!(await chip.count())) throw new Error(`找不到「${openWith}」的规格入口`);
       await jsClick(chip);
     } else {
-      return; // 差异交给回读比对，不在这一步抛错
+      // 占位入口消失且没有已选规格可点：抛错交给 step 记录，不再静默返回让后续报错失真。
+      throw new Error(`找不到「请选择/输入${dimension}」入口，也没有已选规格可用于打开级联`);
     }
     const pop = await cascaderPopup();
     // 2026-12-03 实测：级联会记住上次的分组，再次打开可能直接停在「中国码」层、没有分组列；
     // 这时硬点 li[title="中国码"] 抛「元素不存在」，整步静默失败（尺码一个都没加上）。分组列存在才点。
-    const groupItem = pop.locator(`li[title="${group}"]`);
+    const groupItem = pop.locator(`li[title="${cssAttr(group)}"]`);
     if (await groupItem.count()) {
       await jsClick(groupItem);
       await pause(600);
     }
     for (const value of wantedValues) {
-      let item = pop.locator(`li[title="${value}"]`);
+      let item = pop.locator(`li[title="${cssAttr(value)}"]`);
       if (!(await item.count()) && creatable) {
         await createCascaderValue(pop, dimension, value);
-        item = pop.locator(`li[title="${value}"]`);
+        item = pop.locator(`li[title="${cssAttr(value)}"]`);
       }
       // 列是虚拟滚动的：目标项还没渲染时先等一会儿，再滚到它。
       if (!(await item.count())) {
@@ -456,6 +461,7 @@ async (page) => {
         await pop.locator('li').last().evaluate((n) => n.scrollIntoView(false)).catch(() => {});
         await pause(400);
       }
+      if (!(await item.count())) throw new Error(`级联里找不到规格值「${value}」`);
       // 2026-12-03 实测：勾选框是 `<label><span class="ecom-g-checkbox"><input type=checkbox>…`，
       // jsClick 会在 label 和它内部的 span 上各派发一次 click，等于点两下——勾上又取消（弹窗底部显示「确定 (0)」，
       // 提交后什么都不落）。必须直接点内部 input[type=checkbox]，只触发一次。
@@ -478,16 +484,16 @@ async (page) => {
   // AI 预填了别的颜色时，级联里取消旧色的勾选，再勾目标色（2026-12-03 实测颜色也是 checkbox）。
   const removeColor = async (color) => {
     const picker = p.locator('[attr-field-id="商品规格"] .ecom-g-cascader-picker')
-      .filter({ hasText: new RegExp(`^${color}$`) }).first();
+      .filter({ hasText: new RegExp(`^${escapeRe(color)}$`) }).first();
     await jsClick(picker);
     const pop = await cascaderPopup();
     const group = (JOB.color_group_map || {})[color] || JOB.color_groups[color];
-    const groupItem = pop.locator(`li[title="${group}"]`);
+    const groupItem = pop.locator(`li[title="${cssAttr(group)}"]`);
     if (group && (await groupItem.count())) await jsClick(groupItem);
     await pause(500);
-    const box = pop.locator(`li[title="${color}"] input[type=checkbox]`).first();
+    const box = pop.locator(`li[title="${cssAttr(color)}"] input[type=checkbox]`).first();
     if (await box.count()) await box.evaluate((n) => { if (n.checked) n.click(); });
-    else await jsClick(pop.locator(`li[title="${color}"]`));
+    else await jsClick(pop.locator(`li[title="${cssAttr(color)}"]`));
     await pause(600);
     await cascaderConfirm();
     await pause(800);
@@ -508,7 +514,9 @@ async (page) => {
     const custom = new Set(JOB.custom_colors || []);
     for (const [group, values] of Object.entries(byGroup)) {
       const creatable = values.some((v) => custom.has(v));
-      await cascader(JOB.spec_dims.color, values, group, now[0] || '', creatable);
+      // 上一组落库后占位入口消失，后续组必须点当前已选 chip 打开级联；不能用循环前的快照。
+      const picked = Object.keys((await readback()).spec_remarks).filter((k) => JOB.colors.includes(k));
+      await cascader(JOB.spec_dims.color, values, group, picked[0] || '', creatable);
     }
     const after = Object.keys((await readback()).spec_remarks).filter((k) => !sizeSet.has(k));
     const absent = JOB.colors.filter((c) => !after.includes(c));
@@ -524,13 +532,17 @@ async (page) => {
     const sizes = rb.skus.map((s) => s.size);
     const wantedSizes = [...new Set(JOB.skus.map((s) => s.size))];
     const missing = wantedSizes.filter((s) => !sizes.includes(s));
-    if (missing.length) await cascader(JOB.spec_dims.size, missing, '中国码');
+    if (missing.length) {
+      // AI 预填/已有草稿可能先落了部分尺码，占位入口消失时要点已选尺码 chip 打开级联。
+      const have = Object.keys(rb.spec_remarks).filter((k) => wantedSizes.includes(k));
+      await cascader(JOB.spec_dims.size, missing, '中国码', have[0] || sizes[0] || '');
+    }
   };
 
   const fillSpecRemarks = async () => {
     for (const [size, text] of Object.entries(JOB.size_remarks || {})) {
       const box = field('商品规格').locator('div[class*="style_skuValue__"]')
-        .filter({ has: p.locator('.ecom-g-cascader-picker-label', { hasText: new RegExp(`^${size}$`) }) })
+        .filter({ has: p.locator('.ecom-g-cascader-picker-label', { hasText: new RegExp(`^${escapeRe(size)}$`) }) })
         .locator('input[placeholder="备注"]');
       if (!(await box.count())) throw new Error(`规格行「${size}」没有备注输入框`);
       if ((await box.inputValue(quick)) !== text) {

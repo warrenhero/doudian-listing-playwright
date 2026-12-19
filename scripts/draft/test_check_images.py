@@ -126,5 +126,40 @@ class CheckImagesTest(unittest.TestCase):
         self.assertIn('规格图缺 米白', [i['issue'] for i in result['issues']])
 
 
+    def test_non_string_path_is_reported_instead_of_crashing(self):
+        result = check_images.check(self.job(main=[{'path': 'x'}]))
+        self.assertFalse(result['ok'])
+        self.assertIn('不是字符串', result['issues'][0]['issue'])
+
+    def test_non_string_spec_by_color_path_is_reported_instead_of_crashing(self):
+        result = check_images.check({'colors': ['蓝色'],
+                                     'images': {'spec_by_color': {'蓝色': ['x']}}})
+        self.assertFalse(result['ok'])
+        self.assertIn('不是字符串', result['issues'][0]['issue'])
+
+    def test_non_object_images_is_reported(self):
+        result = check_images.check({'images': ['main.jpg']})
+        self.assertFalse(result['ok'])
+        self.assertIn('不是对象', result['issues'][0]['issue'])
+
+    def test_role_value_must_be_list(self):
+        result = check_images.check(self.job(main='main.jpg'))
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['counts'], {})
+        self.assertIn('路径数组', result['issues'][0]['issue'])
+
+    def test_spec_by_color_must_be_dict(self):
+        result = check_images.check({'colors': ['蓝色'], 'images': {'spec_by_color': ['蓝色.jpg']}})
+        self.assertFalse(result['ok'])
+        self.assertIn('颜色→路径', result['issues'][0]['issue'])
+
+    def test_bundled_shared_detail_images_pass_check(self):
+        shared = Path(__file__).resolve().parents[2] / 'resources' / 'shared'
+        detail = [str(p) for p in sorted(shared.rglob('*.jpg'))]
+        self.assertTrue(detail)
+        result = check_images.check({'images': {'detail': detail}})
+        self.assertTrue(result['ok'], result['issues'])
+
+
 if __name__ == '__main__':
     unittest.main()

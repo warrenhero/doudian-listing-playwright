@@ -1,5 +1,7 @@
 # 客户问答文档审阅、续填与必需项
 
+> 历史实验链路文档（draft_guard / 旧引擎时期）：当前 B 段主流程以 `SKILL.md`、`references/draft/browser-draft.md` 与 `scripts/draft/fill_plan.py` 为准；本文档保留作背景参考，不作为当前执行依据。
+
 ## 文档不是平台验收，也不是恢复授权
 
 客户上传问答/补录口径：完整读正文/表格/超链接，区分客户确认、AI建议、已执行陈述、独立回读证据。‘已确认’只是字段依据；‘已填写并点击保存，未回读’必须saved_pending_verify，不计通过。不要把客户发送文档当已恢复操作；其明确暂停时execution_paused=true，当前用户明确说可以操作之后才执行写入，读取分析/改Skill不等于可以补录商品。

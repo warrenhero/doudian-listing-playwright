@@ -325,7 +325,7 @@
    "path": "服装 > 女装 > 夹克",
    "has_color": false,
    "color_values": 0,
-   "has_size": true,
+   "has_size": false,
    "size_values": 0,
    "disable_add": false,
    "suspect_stale": true
@@ -1805,7 +1805,7 @@
   "total": 180,
   "no_color": 42,
   "suspect_stale": 42,
-  "empty_size": 42,
+  "empty_size": 41,
   "disable_add": 14
  }
 }

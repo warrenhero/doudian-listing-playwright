@@ -20,6 +20,11 @@ REMARK_TEMPLATE = '卡码往小拍'
 SEARCH_FIELDS = {'品牌'}
 # 允许在正常入口新建选项的字段：值不在字典里时带 create 标记，由脚本点「新建」选项。
 CREATE_FIELDS = {'适用年龄', '适用季节'}
+# media-plan.json 里 A 段只留占位、B 段按款字段解析的图，以及款目录/通用图目录约定。
+AFTER_SALE_DIR = '售后图'
+FINAL_DIR = '03_成图'
+COMMON_DIR = '_通用图'
+POSTAGE_VALUES = ('包邮', '不包邮')
 
 
 def size_sort_key(size):
@@ -145,6 +150,63 @@ def build_job(style, category):
             'fulfillment': {'stock_count': '付款减库存', 'status': '下架'}, 'gaps': gaps}
 
 
+
+def _abs_image(folder, raw):
+    p = Path(raw)
+    return str((p if p.is_absolute() else Path(folder) / p).resolve())
+
+
+def _after_sale_image(folder, name):
+    root = Path(folder).resolve()
+    candidates = [root / FINAL_DIR / AFTER_SALE_DIR / name,
+                  root.parent / COMMON_DIR / AFTER_SALE_DIR / name]
+    for p in candidates:
+        if p.is_file():
+            return str(p.resolve())
+    raise ValueError(f"缺售后图 {name}：请放到 03_成图/售后图/ 或 _通用图/售后图/")
+
+
+def _resolve_media_entry(entry, folder, postage):
+    if not isinstance(entry, dict):
+        raise ValueError(f"media-plan 图片项格式错误：{entry!r}")
+    if entry.get('src') == 'b_stage':
+        if entry.get('role') != '售后图':
+            raise ValueError(f"未知 B 段图片占位：{entry.get('role')}")
+        if postage not in POSTAGE_VALUES:
+            raise ValueError(f"包邮字段值无效：{postage!r}（应为 包邮/不包邮）")
+        name = (entry.get('map') or {}).get(postage)
+        if not name:
+            raise ValueError(f"售后图占位缺 {postage} 映射")
+        return _after_sale_image(folder, name)
+    raw = entry.get('path')
+    if not isinstance(raw, str) or not raw:
+        raise ValueError(f"media-plan 图片项缺 path：{entry!r}")
+    return _abs_image(folder, raw)
+
+
+def assemble_images(plan, folder, postage):
+    """把 A 段 media-plan.json 解析成 fill_plan build --images 所需的绝对路径 JSON。"""
+    postage = str(postage or '').strip()
+    if postage not in POSTAGE_VALUES:
+        raise ValueError(f"包邮字段值无效：{postage!r}（应为 包邮/不包邮）")
+
+    def paths(key):
+        return [_resolve_media_entry(e, folder, postage) for e in plan.get(key) or []]
+
+    detail = paths('detail') + paths('care')  # 养护图固定接在商详第 8 步
+    spec = {}
+    for color, raw in (plan.get('spec_by_color') or {}).items():
+        if not isinstance(raw, str) or not raw:
+            raise ValueError(f"规格图路径错误：{color}={raw!r}")
+        spec[color] = _abs_image(folder, raw)
+    return {
+        'main': paths('main'),
+        'main_3_4': paths('main_3_4'),
+        'white_bg': paths('white_bg'),
+        'detail': detail,
+        'spec_by_color': spec,
+    }
+
 def _actual(kind, got):
     return got.get('inp', []) if kind == 'text' else got.get('sel', [])
 
@@ -242,7 +304,8 @@ def main():
     p = sub.add_parser('build', help='生成 job.json')
     p.add_argument('--style', required=True, help='load_confirmed 输出的单款 JSON')
     p.add_argument('--category', required=True, help='类目字典 categories/<id>.json')
-    p.add_argument('--images', help='JSON: {"main": [绝对路径], "detail": [绝对路径]}')
+    p.add_argument('--images', required=True,
+                   help='JSON: 绝对路径图片清单（先用 images 子命令由 media-plan.json 生成）')
     p.add_argument('--output', required=True)
     p = sub.add_parser('render', help='生成可交给 Playwright 执行的脚本')
     p.add_argument('--job', required=True)
@@ -252,16 +315,25 @@ def main():
     p = sub.add_parser('compare', help='比对回读结果')
     p.add_argument('--job', required=True)
     p.add_argument('--readback', required=True)
+    p = sub.add_parser('images', help='把 media-plan.json 解析成 build --images 用的绝对路径 JSON')
+    p.add_argument('--plan', required=True, help='A 段产出的 media-plan.json')
+    p.add_argument('--folder', required=True, help='款目录（解析相对路径与本款覆盖图）')
+    p.add_argument('--postage', required=True, help='款字段「包邮」的值：包邮 / 不包邮')
+    p.add_argument('--output', required=True)
     a = parser.parse_args()
     if a.action == 'build':
         job = build_job(_load(a.style), _load(a.category))
-        if a.images:
-            job['images'] = _load(a.images)
+        job['images'] = _load(a.images)
         Path(a.output).write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding='utf-8')
         print(json.dumps({'fields': len(job['fields']), 'clear': job['clear'], 'gaps': job['gaps']}, ensure_ascii=False))
     elif a.action == 'render':
         Path(a.output).write_text(render(_load(a.job), a.mode, a.url_part), encoding='utf-8')
         print(json.dumps({'output': a.output, 'mode': a.mode}, ensure_ascii=False))
+    elif a.action == 'images':
+        images = assemble_images(_load(a.plan), a.folder, a.postage)
+        Path(a.output).write_text(json.dumps(images, ensure_ascii=False, indent=1), encoding='utf-8')
+        print(json.dumps({'output': a.output,
+                          'counts': {k: len(v) for k, v in images.items()}}, ensure_ascii=False))
     else:
         diffs = compare(_load(a.job), _load(a.readback))
         print(json.dumps({'match': not diffs, 'diffs': diffs}, ensure_ascii=False))

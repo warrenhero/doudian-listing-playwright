@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from core.intents import load_intents, resolve_intent
+from core.intents import intents_for, load_intents, resolve_intent
 
 SKILL = Path(__file__).resolve().parents[4]
 CONFIG = SKILL / "resources" / "config"
@@ -91,6 +91,15 @@ class IntentsTest(unittest.TestCase):
     def test_style_stays_casual(self):
         for cat in CATEGORIES:
             self.assertEqual(resolve(cat, "风格")["value"], "休闲风")
+
+    def test_common_intents_apply_to_categories_without_specific_rules(self):
+        self.assertEqual(intents_for("T恤/Polo衫")["品牌"]["candidates"], ["ANGE QUYANG"])
+        self.assertTrue(intents_for("T恤/Polo衫")["品牌"].get("direct"))
+
+    def test_category_intents_override_common_intents(self):
+        merged = intents_for("卫衣")
+        self.assertEqual(merged["品牌"]["candidates"], ["ANGE QUYANG"])
+        self.assertIn("适用年龄", merged)
 
     def test_load_intents(self):
         self.assertEqual(load_intents()["卫衣"]["适用年龄"]["candidates"], ["18岁以上"])

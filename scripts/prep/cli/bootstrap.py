@@ -1,4 +1,4 @@
-"""初始化 / 校准 Base：python scripts/cli/bootstrap.py [--base-token T] [--style-code C --folder F]
+"""初始化 / 校准 Base：python scripts/prep/cli/bootstrap.py [--base-token T] [--style-code C --folder F]
 
 模式：
 - 带 --style-code/--folder：为这一款确保一个独立 Base（复用 > 按标题接管 > 从模板复制 > 逐表创建），

@@ -1,4 +1,4 @@
-"""水洗标 OCR 入 Base：python scripts/cli/apply_ocr.py --base-token T --product <rid> --washlabel <回复.json>
+"""水洗标 OCR 入 Base：python scripts/prep/cli/apply_ocr.py --base-token T --product <rid> --washlabel <回复.json>
 
 --washlabel 是豆包技能"图片OCR验证"对一张水洗标的原始回复（存成文件，允许带解释/代码块）。
 adapt_ocr → validate_parts；任一件合计不为 100 或回复无法解析 → 不写任何材质行。

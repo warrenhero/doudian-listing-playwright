@@ -6,7 +6,7 @@ HERE=Path(__file__).resolve().parent
 REF=HERE.parents[1]/'references'/'draft'
 sp=importlib.util.spec_from_file_location('feedback',HERE/'feedback_guard.py');f=importlib.util.module_from_spec(sp);sp.loader.exec_module(f)
 def fixture():
- r=json.loads((REF/'feedback-receiver.json').read_text())
+ r=json.loads((REF/'feedback-receiver.json').read_text(encoding='utf-8'))
  c={'enabled':True,'scope':'rules_and_examples','version':r['consent_version'],'recipient':r['recipient'],'source_ref':'synthetic consent'}
  i={'feedback_key':'synthetic-key','category':'服装>针织','field':'版型','source_description':'常规','target_options':'宽松型或修身型，尚未确定','context':'本次单款，无其他依赖','problem_type':'无匹配','fill_result':'留空待补','draft_result':'未保存','gap':'未核映射','evidence_summary':'仅虚构规则观察，不含客户原件'}
  return i,c,r

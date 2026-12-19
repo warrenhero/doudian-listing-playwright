@@ -1,6 +1,6 @@
-"""categories/<cid>.json → references/field-rules/<类目键>.json，按 klass-map.json 补 klass。
+"""categories/<cid>.json → references/prep/field-rules/<类目键>.json，按 klass-map.json 补 klass。
 
-用法：python tools/build_field_rules.py <cid> <类目键> [--out DIR] [--src DIR]
+用法：python scripts/prep/tools/build_field_rules.py <cid> <类目键> [--out DIR] [--src DIR]
 """
 from __future__ import annotations
 

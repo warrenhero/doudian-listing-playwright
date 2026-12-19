@@ -1,4 +1,4 @@
-"""生成标题：python scripts/cli/generate_title.py --base-token T --product <rid>
+"""生成标题：python scripts/prep/cli/generate_title.py --base-token T --product <rid>
 
 模板与 明星同款/爆款词/品牌 槽位取规则表；材质 = 面料材质 字段行里占比最高的成分；
 商品名称按「xx同款」前缀拆成 明星同款 与 衣服特征（前缀缺省时整段算衣服特征）。

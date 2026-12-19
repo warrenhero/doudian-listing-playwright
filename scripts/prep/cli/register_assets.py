@@ -1,4 +1,4 @@
-"""登记本款素材：python scripts/cli/register_assets.py --base-token T --product <rid> --folder F
+"""登记本款素材：python scripts/prep/cli/register_assets.py --base-token T --product <rid> --folder F
 
 只把项目文件夹里各图片目录的文件登记到"素材原件"表：文件名、用途（目录名）、本地相对路径、sha256、宽高。
 不上传任何文件到飞书/云端；重复运行按 sha256 去重。

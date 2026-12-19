@@ -122,6 +122,48 @@ class MediaPlanTest(unittest.TestCase):
         self.assertEqual(_paths(plan["main"])[-1], "细节图/d1.jpg")
 
 
+class CarePlanTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.local = self.root / "local"
+        self.common = self.root / "common"
+        self.shared = self.root / "shared"
+        for d in (self.local, self.common, self.shared):
+            d.mkdir()
+
+    def _touch(self, directory, name):
+        p = directory / name
+        p.write_bytes(b"x")
+        return p
+
+    def test_care_resolves_each_file_in_priority_order(self):
+        cover = self._touch(self.local, "1 养护图 首页.jpg")
+        self._touch(self.shared, "1 养护图 首页.jpg")
+        wool = self._touch(self.common, "羊毛养护图.jpg")
+        self._touch(self.shared, "羊毛养护图.jpg")
+        plan = plan_media({}, ["1 养护图 首页.jpg", "羊毛养护图.jpg"], {},
+                          care_roots=[self.local, self.common, self.shared])
+        self.assertEqual([c["path"] for c in plan["care"]], [str(cover), str(wool)])
+        self.assertNotIn("养护图", plan["skipped"])
+
+    def test_care_uses_shared_fallback(self):
+        cover = self._touch(self.shared, "1 养护图 首页.jpg")
+        wool = self._touch(self.shared, "羊毛养护图.jpg")
+        plan = plan_media({}, ["1 养护图 首页.jpg", "羊毛养护图.jpg"], {},
+                          care_roots=[self.local, self.common, self.shared])
+        self.assertEqual([c["path"] for c in plan["care"]], [str(cover), str(wool)])
+        self.assertNotIn("养护图", plan["skipped"])
+
+    def test_care_is_skipped_when_any_file_is_missing(self):
+        self._touch(self.shared, "1 养护图 首页.jpg")
+        plan = plan_media({}, ["1 养护图 首页.jpg", "羽绒养护图.jpg"], {},
+                          care_roots=[self.local, self.common, self.shared])
+        self.assertEqual(plan["care"], [])
+        self.assertIn("养护图", plan["skipped"])
+
+
 class SpecByColorTest(unittest.TestCase):
     def test_spec_image_matches_each_color(self):
         files = ["/x/规格图/蓝色-正面.jpg", "/x/规格图/黑色-正面.jpg"]

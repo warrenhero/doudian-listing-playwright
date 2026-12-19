@@ -1,8 +1,8 @@
-"""看图结果入 Base：python scripts/cli/apply_vision.py --base-token T --product <rid> [--category-vision <c.json>] [--vision <v.json>]
+"""看图结果入 Base：python scripts/prep/cli/apply_vision.py --base-token T --product <rid> [--category-vision <c.json>] [--vision <v.json>]
 
---category-vision：宿主按 references/category-vision-prompt.md 看主图的回复 {"cid","confidence","evidence"}。
+--category-vision：宿主按 references/prep/category-vision-prompt.md 看主图的回复 {"cid","confidence","evidence"}。
   ERP 已唯一确定类目时跳过看图；类目一律标 待确认，等运营确认。
---vision：宿主按 references/vision-prompt.md 看图的回复 {"items":[{"key","value","confidence","evidence"}]}。
+--vision：宿主按 references/prep/vision-prompt.md 看图的回复 {"items":[{"key","value","confidence","evidence"}]}。
   只放行该类目字段规则里 klass==3 的字段；低置信度/选项外/有 unmatched → 待确认、不写值。回复格式不对 → vision_error，什么都不写。
 两者可同时给，先定类目再看图。类目未定时 --vision 报 vision_error。
 """

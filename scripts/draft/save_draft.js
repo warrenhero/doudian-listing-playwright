@@ -1,5 +1,5 @@
 // 保存草稿 + 直接取草稿 ID（0.3.12）
-// 用法：browser_run_code_unsafe { filename: "output/skill/doudian-draft-lab/scripts/save_draft.js" }
+// 用法：browser_run_code_unsafe { filename: "scripts/draft/save_draft.js" }
 // 返回：{ ok, draft_id, id_source, save_api, modal, api_failed, clicks, url }
 //   id_source = save_api | url | none
 //   none 时回退到草稿箱按最新一条取 ID（见 browser-draft.md「保存时」）

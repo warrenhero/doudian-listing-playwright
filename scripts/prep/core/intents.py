@@ -11,6 +11,12 @@ def load_intents(path: Path = INTENTS_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def intents_for(category: str, path: Path = INTENTS_PATH) -> dict:
+    """类目专属意图覆盖 `"*"` 通用意图（如全类目品牌）；无专属规则的类目也能套通用默认值。"""
+    data = load_intents(path)
+    return {**(data.get("*") or {}), **(data.get(category) or {})}
+
+
 def resolve_intent(spec: dict, rule: dict | None) -> dict:
     candidates = (rule or {}).get("candidates") or []
     options = spec.get("options") or []

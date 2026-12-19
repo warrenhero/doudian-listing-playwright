@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """Build minimal consented feedback; no networking or access to customer files."""
 import argparse,hashlib,json,re
 from pathlib import Path

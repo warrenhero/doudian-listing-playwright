@@ -8,7 +8,7 @@ def load(name):
  sp=importlib.util.spec_from_file_location(name,HERE/f'{name}.py');m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m);return m
 g=load('draft_guard');b=load('business_rules');old=load('test_draft_guard');chart=load('render_size_chart')
 def customer():
- p=old.packet();r=json.loads((REF/'ange-business-profile.json').read_text());p['customer_profile']=r;p['profile_acceptance']={'enabled':True,'profile':r['profile'],'version':r['version'],'source_ref':'fixture:confirmed-policy','shop':p['shop'],'price_and_code_linkage_disclosed':True,'size_template_confirmed':True,'height_template_confirmed':True};p['skus'][0].update(product_code='001-S',product_code_source_ref='fixture:C2',weight_raw='95-105斤 卡码往小拍',weight_source_ref='fixture:H2');return p
+ p=old.packet();r=json.loads((REF/'ange-business-profile.json').read_text(encoding='utf-8'));p['customer_profile']=r;p['profile_acceptance']={'enabled':True,'profile':r['profile'],'version':r['version'],'source_ref':'fixture:confirmed-policy','shop':p['shop'],'price_and_code_linkage_disclosed':True,'size_template_confirmed':True,'height_template_confirmed':True};p['skus'][0].update(product_code='001-S',product_code_source_ref='fixture:C2',weight_raw='95-105斤 卡码往小拍',weight_source_ref='fixture:H2');return p
 class Rules(unittest.TestCase):
  def test_profile_requires_adoption(self):
   p=customer();p['profile_acceptance']['enabled']=False

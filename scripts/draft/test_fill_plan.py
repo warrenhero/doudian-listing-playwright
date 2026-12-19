@@ -1,6 +1,8 @@
 import json
 import re
+import tempfile
 import unittest
+from pathlib import Path
 
 import fill_plan
 
@@ -247,6 +249,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn(json.dumps('wt101'), code)
         self.assertTrue(code.lstrip().startswith('async (page) =>'))
 
+    def test_page_script_escapes_dynamic_values_in_regex_and_attr_selectors(self):
+        code = fill_plan.render(fill_plan.build_job(style(), CATEGORY), 'fill', '/create')
+        self.assertIn('const escapeRe =', code)
+        self.assertIn('const cssAttr =', code)
+        for raw in ('[title="${value}"]', '[title="${group}"]', '[title="${color}"]',
+                    'new RegExp(`^${openWith}$`)', 'new RegExp(`^${color}$`)', 'new RegExp(`^${size}$`)'):
+            self.assertNotIn(raw, code)
+
+    def test_script_reopens_spec_cascader_from_current_selection(self):
+        code = fill_plan.render(fill_plan.build_job(style(), CATEGORY), 'fill', '/create')
+        self.assertIn("const picked = Object.keys((await readback()).spec_remarks)", code)
+        self.assertIn("await cascader(JOB.spec_dims.size, missing, '中国码', have[0] || sizes[0] || '')", code)
+        self.assertNotIn('差异交给回读比对，不在这一步抛错', code)
+
     def test_render_rejects_unknown_mode(self):
         with self.assertRaises(ValueError):
             fill_plan.render({}, 'save', 'x')
@@ -404,6 +420,69 @@ class CompareMultiColorTest(unittest.TestCase):
         r = self.readback()
         r['skus'][0], r['skus'][1] = r['skus'][1], r['skus'][0]
         self.assertIn('SKU顺序:蓝色', self.diffs(r))
+
+
+class AssembleImagesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.folder = self.root / 'wt1'
+        (self.folder / '03_成图' / '售后图').mkdir(parents=True)
+        self.plan = {
+            'main': [{'src': 'folder', 'path': '主图/a.jpg'}],
+            'main_3_4': [{'src': 'folder', 'path': '主图3x4/a.jpg'}],
+            'white_bg': [{'src': 'folder', 'path': '白底图/w.jpg'}],
+            'detail': [
+                {'src': 'folder', 'path': '细节图/d.jpg'},
+                {'src': 'b_stage', 'role': '售后图', 'by_field': '包邮',
+                 'map': {'包邮': '有运费险.jpg', '不包邮': '无运费险.jpg'}},
+                {'src': 'shared', 'path': str(self.root / '洗护.jpg')},
+            ],
+            'care': [{'src': 'shared', 'path': str(self.root / '养护.jpg')}],
+            'spec_by_color': {'蓝色': '规格图/蓝色.jpg'},
+        }
+
+    def _abs(self, rel):
+        return str((self.folder / rel).resolve())
+
+    def test_resolves_folder_paths_and_appends_care_to_detail(self):
+        after_sale = self.folder / '03_成图' / '售后图' / '有运费险.jpg'
+        after_sale.write_bytes(b'x')
+        images = fill_plan.assemble_images(self.plan, str(self.folder), '包邮')
+        self.assertEqual(images['main'], [self._abs('主图/a.jpg')])
+        self.assertEqual(images['main_3_4'], [self._abs('主图3x4/a.jpg')])
+        self.assertEqual(images['white_bg'], [self._abs('白底图/w.jpg')])
+        self.assertEqual(images['detail'], [
+            self._abs('细节图/d.jpg'), str(after_sale.resolve()),
+            str((self.root / '洗护.jpg').resolve()), str((self.root / '养护.jpg').resolve())])
+        self.assertEqual(images['spec_by_color'], {'蓝色': self._abs('规格图/蓝色.jpg')})
+
+    def test_after_sale_falls_back_to_common_library(self):
+        common = self.root / '_通用图' / '售后图'
+        common.mkdir(parents=True)
+        after_sale = common / '无运费险.jpg'
+        after_sale.write_bytes(b'x')
+        images = fill_plan.assemble_images(self.plan, str(self.folder), '不包邮')
+        self.assertEqual(images['detail'][1], str(after_sale.resolve()))
+
+    def test_missing_after_sale_image_raises(self):
+        with self.assertRaises(ValueError):
+            fill_plan.assemble_images(self.plan, str(self.folder), '包邮')
+
+    def test_invalid_postage_raises(self):
+        with self.assertRaises(ValueError):
+            fill_plan.assemble_images(self.plan, str(self.folder), '')
+
+    def test_invalid_postage_raises_even_without_after_sale_placeholder(self):
+        with self.assertRaises(ValueError):
+            fill_plan.assemble_images({'main': []}, str(self.folder), '')
+
+    def test_postage_whitespace_is_trimmed(self):
+        after_sale = self.folder / '03_成图' / '售后图' / '有运费险.jpg'
+        after_sale.write_bytes(b'x')
+        images = fill_plan.assemble_images(self.plan, str(self.folder), ' 包邮 ')
+        self.assertEqual(images['detail'][1], str(after_sale.resolve()))
 
 
 if __name__ == '__main__':

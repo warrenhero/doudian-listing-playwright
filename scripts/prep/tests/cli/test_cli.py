@@ -351,8 +351,8 @@ class VisionTest(Base):
         import cli.apply_defaults as ad
         _, rid, _ = self.ingest()
         self.vision(rid, [{"key": "裙型", "value": "包臀裙", "confidence": 0.6, "evidence": "材质图可见"}])
-        intents = {"半身裙": {"裙型": {"intent": "A字裙", "candidates": ["A字裙"]}}}
-        with mock.patch.object(ad, "load_intents", return_value=intents):
+        intents = {"裙型": {"intent": "A字裙", "candidates": ["A字裙"]}}
+        with mock.patch.object(ad, "intents_for", return_value=intents):
             _, d, _ = cli("apply_defaults", ["--base-token", TOKEN, "--product", rid], self.fake)
         self.assertIn("裙型", d["skipped"])
         row = self.field("裙型")
@@ -1360,7 +1360,8 @@ class ScanNextTest(unittest.TestCase):
         from unittest import mock
         self.bind({"bases": {"手工夹": {"style_code": "wt1", "base_token": "bas_1"}}})
         self.add_products([{"款式键": "wt1", "资料状态": "已确认", "草稿状态": "草稿已保存"}])
-        with mock.patch("cli.scan_next.erp_style_code", side_effect=lambda f: "wt1"):
+        with mock.patch("cli.scan_next.erp_style_code",
+                        side_effect=lambda f: "wt1" if Path(f).name == "手工夹" else None):
             (self.root / "手工夹" / "01_原始资料").mkdir(parents=True)
             out = self.scan()
         self.assertEqual(out["done"], ["手工夹"])
@@ -1378,6 +1379,93 @@ class ScanNextTest(unittest.TestCase):
         out = self.scan()
         self.assertEqual([p["style_code"] for p in out["pending"]], ["wt1", "wt2"])
         self.assertEqual(out["done"], [])
+
+
+    def test_erp_code_binding_key_locates_base_when_folder_name_differs(self):
+        from unittest import mock
+        self.bind({"bases": {"wt3": {"style_code": "wt3", "base_token": "bas_3"}}})
+        self.add_products([{"款式键": "wt3", "资料状态": "已确认", "草稿状态": "草稿已保存"}])
+        with mock.patch("cli.scan_next.erp_style_code",
+                        side_effect=lambda f: "wt3" if Path(f).name == "手工夹" else None):
+            (self.root / "手工夹" / "01_原始资料").mkdir(parents=True)
+            out = self.scan()
+        self.assertEqual(out["done"], ["手工夹"])
+
+    def test_title_lookup_uses_erp_code_when_folder_name_differs(self):
+        from unittest import mock
+        self.bind({})
+        self.fake.bases["wt3"] = "bas_3"
+        self.add_products([{"款式键": "wt3", "资料状态": "已确认", "草稿状态": "草稿已保存"}])
+        with mock.patch("cli.scan_next.erp_style_code",
+                        side_effect=lambda f: "wt3" if Path(f).name == "手工夹" else None):
+            (self.root / "手工夹" / "01_原始资料").mkdir(parents=True)
+            out = self.scan()
+        self.assertEqual(out["done"], ["手工夹"])
+
+    def test_title_candidate_without_style_row_falls_through_to_next_token(self):
+        # 绑定/标题命中的旧 Base 里没有当前款行时，继续试下一个候选 Base（款式编码标题）
+        from unittest import mock
+        self.bind({"bases": {"手工夹": {"style_code": "old", "base_token": "bas_old"}}})
+        self.fake.bases["手工夹"] = "bas_old"
+        self.fake.bases["wt3"] = "bas_3"
+        calls = []
+
+        def fake_read(token, code, exec_, warnings):
+            calls.append((token, code))
+            if token == "bas_3":
+                return {"资料状态": "已确认", "草稿状态": "草稿已保存"}
+            return None
+
+        with mock.patch("cli.scan_next.erp_style_code",
+                        side_effect=lambda f: "wt3" if Path(f).name == "手工夹" else None), \
+                mock.patch("cli.scan_next._read_state", side_effect=fake_read):
+            (self.root / "手工夹" / "01_原始资料").mkdir(parents=True)
+            out = self.scan()
+        self.assertEqual(calls[:2], [("bas_old", "wt3"), ("bas_3", "wt3")])
+        self.assertEqual(out["done"], ["手工夹"])
+
+
+class CommonImageTest(unittest.TestCase):
+    def test_local_final_image_overrides_common_then_shared(self):
+        mod = importlib.import_module("cli.plan_media")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "款A"
+            local = folder / "03_成图" / "提示图"
+            local.mkdir(parents=True)
+            (local / "提示图_每款.jpg").write_bytes(b"local")
+            common = root / "_通用图" / "提示图"
+            common.mkdir(parents=True)
+            (common / "提示图_每款.jpg").write_bytes(b"common")
+            self.assertEqual(mod.common_image(str(folder), "提示图"), local / "提示图_每款.jpg")
+            (local / "提示图_每款.jpg").unlink()
+            self.assertEqual(mod.common_image(str(folder), "提示图"), common / "提示图_每款.jpg")
+            (common / "提示图_每款.jpg").unlink()
+            self.assertEqual(mod.common_image(str(folder), "提示图"),
+                             ROOT / "resources" / "shared" / "提示图" / "提示图 每款.jpg")
+
+
+class PlanMediaCareTest(Base):
+    def test_care_falls_back_to_shared_when_common_library_lacks_it(self):
+        folder, rid, _ = self.ingest(fabric="100%羊毛")
+        code, out, err = cli("plan_media", ["--base-token", TOKEN, "--product", rid,
+                                            "--folder", folder], self.fake)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([Path(i["path"]).name for i in out["plan"]["care"]],
+                         ["1 养护图 首页.jpg", "羊毛养护图.jpg"])
+        self.assertNotIn("养护图", out["plan"]["skipped"])
+
+
+class CommonIntentDefaultsTest(Base):
+    def test_brand_common_intent_writes_for_category_without_specific_intents(self):
+        from cli._common import make_store
+        _, rid, _ = self.ingest()
+        make_store(TOKEN, self.fake).write_field_rows(rid, [{
+            "字段键": "类目", "字段名": "类目", "值": "1000003338", "来源": "人工", "置信度": None,
+            "必填": True, "状态": "已填", "证据": ""}], ["人工", "ERP", "水洗标OCR", "看图", "默认值"])
+        code, out, err = cli("apply_defaults", ["--base-token", TOKEN, "--product", rid], self.fake)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.field("品牌")["值"], "ANGE QUYANG")
 
 
 class SkillDocTest(unittest.TestCase):

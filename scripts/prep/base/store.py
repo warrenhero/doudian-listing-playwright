@@ -31,6 +31,16 @@ def _empty(v: Any) -> bool:
     return v in (None, "")
 
 
+def _row_dict(names: list, row: list, rid: str, field_ids: list | None = None) -> dict:
+    """字段名重复时用 field_id 区分，避免 dict 覆盖丢列；正常表保持原字段名。"""
+    safe = names
+    if len(set(names)) != len(names):
+        if not field_ids or len(field_ids) != len(names):
+            raise BaseError("Base 字段名重复且缺少完整 field_id_list，无法安全映射")
+        safe = [n if names.count(n) == 1 else field_ids[i] for i, n in enumerate(names)]
+    return dict(zip(safe, row), record_id=rid)
+
+
 def _image_size(path: Path) -> dict:
     try:
         from PIL import Image  # 可选依赖
@@ -58,7 +68,8 @@ class BaseStore:
             ids, rows, names = d["record_id_list"], d["data"], d["fields"]
             if len(ids) != len(rows):
                 raise BaseError("Base 矩阵与 record_id 数量不一致")
-            out += [dict(zip(names, row), record_id=rid) for row, rid in zip(rows, ids)]
+            field_ids = d.get("field_id_list")
+            out += [_row_dict(names, row, rid, field_ids) for row, rid in zip(rows, ids)]
             if not d["has_more"]:
                 return out
             if not rows:
@@ -125,7 +136,8 @@ class BaseStore:
 
     def _rows_by_id(self, table: str, rid: str) -> list[dict]:
         d = self._cmd("+record-get", table, "--record-id", rid)["data"]
-        return [dict(zip(d["fields"], row), record_id=r) for row, r in zip(d["data"], d["record_id_list"])]
+        return [_row_dict(d["fields"], row, r, d.get("field_id_list"))
+                for row, r in zip(d["data"], d["record_id_list"])]
 
     def list_products(self, batch_rid: str) -> list[dict]:
         return self._rows("products", _flt(["批次", "intersects", _link(batch_rid)]))

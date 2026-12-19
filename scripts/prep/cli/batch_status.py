@@ -1,4 +1,4 @@
-"""批次状态与断点续跑：python scripts/cli/batch_status.py --base-token T --batch-no <款式编码> [--mark-collected]
+"""批次状态与断点续跑：python scripts/prep/cli/batch_status.py --base-token T --batch-no <款式编码> [--mark-collected]
 
 输出 {"next_step", "gaps":[{"product","key","status"}], "products":[...]}。
 每次运行都会（类目已定且有规则文件时）为必填却没有字段行的字段补"缺失"行（幂等，不碰已有行）。

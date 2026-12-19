@@ -1,4 +1,4 @@
-"""② 类默认值入 Base：python scripts/cli/apply_defaults.py --base-token T --product <rid>
+"""② 类默认值入 Base：python scripts/prep/cli/apply_defaults.py --base-token T --product <rid>
 
 须在类目确定后运行（意图按类目选项解析）。来源=默认值，优先级最低：
 已有值的字段一律跳过（不覆盖人工/ERP/OCR/看图）；意图在该类目选项里找不到 → 仅当该字段还没有行时写 待确认 行。
@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cli._common import SOURCES, CliError, load_config, make_store, rules_for, run  # noqa: E402
 from core.fields import build_field_rows  # noqa: E402
-from core.intents import load_intents, resolve_intent  # noqa: E402
+from core.intents import intents_for, resolve_intent  # noqa: E402
 
 
 ALWAYS_CONFIRM = load_config("rules-seed.json").get("always_confirm", [])
@@ -40,7 +40,7 @@ def apply(args, exec) -> dict:
     name, rules = rules_for(store, args.product)
     if rules is None:
         raise CliError(f"类目未定或缺字段规则文件（类目: {name or '待确认'}），先确定类目再套默认值")
-    intents = load_intents().get(name, {})
+    intents = intents_for(name)
     have = store.read_field_rows(args.product)
     filled = {k for k, r in have.items() if r.get("值") not in (None, "")}
 
@@ -51,7 +51,7 @@ def apply(args, exec) -> dict:
         if spec["key"] in filled:
             skipped.append(spec["key"])
             continue
-        if "待确认" in (have.get(spec["key"], {}).get("状态") or []):
+        if have.get(spec["key"], {}).get("状态") == "待确认":
             skipped.append(spec["key"])  # 看图已留待确认候选，默认值不得盖掉
             continue
         cell = resolve_intent(spec, intents[spec["key"]])
@@ -60,10 +60,6 @@ def apply(args, exec) -> dict:
                     "evidence": f"默认候选「{cell['value']}」，该字段须人工确认"}
             specs.append(spec)
             cells[spec["key"]] = cell
-            continue
-        existing = have.get(spec["key"]) or {}
-        if cell.get("pending") and existing.get("值") not in (None, ""):
-            skipped.append(spec["key"])  # 空值不覆盖已有人工/看图值
             continue
         if cell.get("pending"):
             cell["evidence"] = (f"意图「{intents[spec['key']].get('intent')}」在本类目选项里无对应项，"
@@ -92,7 +88,7 @@ def apply(args, exec) -> dict:
             if key in filled:
                 skipped.append(key)
             continue
-        if "待确认" in (have.get(key, {}).get("状态") or []):
+        if have.get(key, {}).get("状态") == "待确认":
             skipped.append(key)
             continue
         specs.append(spec)

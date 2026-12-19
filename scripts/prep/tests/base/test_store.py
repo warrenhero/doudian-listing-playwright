@@ -230,5 +230,25 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(rows[0]["流水键"], "导入完成")
 
 
+class DuplicateFieldNamesTest(unittest.TestCase):
+    @staticmethod
+    def _store(payload):
+        store = BaseStore(None, "bas", {"t": "tbl_t"})
+        store._cmd = lambda *a, **k: {"data": payload}
+        return store
+
+    def test_rows_disambiguates_duplicate_field_names_by_field_id(self):
+        payload = {"record_id_list": ["r1"], "fields": ["值", "值"],
+                   "field_id_list": ["fld_a", "fld_b"], "data": [["v1", "v2"]], "has_more": False}
+        row = self._store(payload)._rows("t")[0]
+        self.assertEqual((row["fld_a"], row["fld_b"], row["record_id"]), ("v1", "v2", "r1"))
+
+    def test_rows_by_id_disambiguates_duplicate_field_names_by_field_id(self):
+        payload = {"record_id_list": ["r1"], "fields": ["值", "值"],
+                   "field_id_list": ["fld_a", "fld_b"], "data": [["v1", "v2"]]}
+        row = self._store(payload)._rows_by_id("t", "r1")[0]
+        self.assertEqual((row["fld_a"], row["fld_b"], row["record_id"]), ("v1", "v2", "r1"))
+
+
 if __name__ == "__main__":
     unittest.main()

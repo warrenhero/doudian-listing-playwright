@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic tests for base_input. read_rows is injected; no Lark access."""
-import importlib.util, unittest
+import importlib.util, json, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -171,6 +171,14 @@ class Tests(unittest.TestCase):
         res = g.plan(pkt)
         self.assertFalse(res.get('hard_blocks'))
         self.assertEqual({a['field'] for a in res['allowed_fields']}, {'neck', 'note'})
+
+
+class ContractPathTest(unittest.TestCase):
+    def test_uses_canonical_contract_from_resources(self):
+        root = Path(__file__).resolve().parents[2]
+        expected = json.loads((root / 'resources' / 'config' / 'base-contract.json')
+                              .read_text(encoding='utf-8'))
+        self.assertEqual(bi.CONTRACT, expected)
 
 
 if __name__ == '__main__':

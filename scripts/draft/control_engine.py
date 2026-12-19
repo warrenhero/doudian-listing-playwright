@@ -1,3 +1,4 @@
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """通用控件引擎（离线计划器）：校验现场观察，产出 Playwright MCP 动作序列。
 
 浏览器由豆包调用 playwright-browser-automation 技能执行；本模块不启动浏览器、

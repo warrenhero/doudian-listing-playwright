@@ -53,12 +53,23 @@ def _check_detail(path):
 
 def check(job):
     images = job.get('images') or {}
-    spec_by_color = images.get('spec_by_color') or {}
+    if not isinstance(images, dict):
+        return {'ok': False, 'checked': 0, 'counts': {}, 'issues': [{
+            'role': 'images', 'path': str(images)[:200],
+            'issue': 'images 不是对象（需传 fill_plan.py images 输出的 JSON）'}]}
     issues, checked = [], 0
     for role, paths in images.items():
         if role == 'spec_by_color':
             continue
-        for raw in paths or []:
+        if not isinstance(paths, list):
+            issues.append({'role': role, 'path': str(paths)[:200],
+                           'issue': '图片清单应为路径数组（images 需传 fill_plan.py images 输出的 JSON）'})
+            continue
+        for raw in paths:
+            if not isinstance(raw, str):
+                issues.append({'role': role, 'path': str(raw),
+                               'issue': '路径不是字符串（images 需传绝对路径 JSON）'})
+                continue
             path = Path(raw)
             if not path.is_file():
                 issues.append({'role': role, 'path': raw, 'issue': '文件不存在'})
@@ -78,20 +89,32 @@ def check(job):
             issues.extend(found)
     # 规格图按颜色一色一张，平台按 1:1 展示。旧 job 没有该字段时整段跳过；
     # 新 job 带空映射（本款没放规格图）也要逐色报缺，不能整体放过。
+    spec_by_color = {}
     if 'spec_by_color' in images:
-        for color, raw in spec_by_color.items():
-            path = Path(raw)
-            if not path.is_file():
-                issues.append({'role': f'spec:{color}', 'path': raw, 'issue': '文件不存在'})
-                continue
-            checked += 1
-            try:
-                issues.extend(_check_ratio(path, f'spec:{color}', (1, 1)))
-            except Exception as e:
-                issues.append({'role': f'spec:{color}', 'path': raw, 'issue': f'打不开：{e}'})
-        issues.extend({'role': 'spec', 'path': '', 'issue': f'规格图缺 {color}'}
-                      for color in job.get('colors') or [] if color not in spec_by_color)
-    counts = {role: len(paths or []) for role, paths in images.items() if role != 'spec_by_color'}
+        raw_spec = images.get('spec_by_color')
+        if raw_spec is not None and not isinstance(raw_spec, dict):
+            issues.append({'role': 'spec_by_color', 'path': str(raw_spec)[:200],
+                           'issue': '规格图清单应为「颜色→路径」对象'})
+        else:
+            spec_by_color = raw_spec or {}
+            for color, raw in spec_by_color.items():
+                if not isinstance(raw, str):
+                    issues.append({'role': f'spec:{color}', 'path': str(raw),
+                                   'issue': '路径不是字符串（images 需传绝对路径 JSON）'})
+                    continue
+                path = Path(raw)
+                if not path.is_file():
+                    issues.append({'role': f'spec:{color}', 'path': raw, 'issue': '文件不存在'})
+                    continue
+                checked += 1
+                try:
+                    issues.extend(_check_ratio(path, f'spec:{color}', (1, 1)))
+                except Exception as e:
+                    issues.append({'role': f'spec:{color}', 'path': raw, 'issue': f'打不开：{e}'})
+            issues.extend({'role': 'spec', 'path': '', 'issue': f'规格图缺 {color}'}
+                          for color in job.get('colors') or [] if color not in spec_by_color)
+    counts = {role: len(paths) for role, paths in images.items()
+              if role != 'spec_by_color' and isinstance(paths, list)}
     if 'spec_by_color' in images:
         counts['spec_by_color'] = len(spec_by_color)
     return {

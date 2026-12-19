@@ -1,3 +1,4 @@
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """Declarative, offline Base rules. Never eval code or infer missing facts."""
 import copy,hashlib,json
 class RuleError(ValueError):pass

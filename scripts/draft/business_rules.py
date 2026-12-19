@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 历史实验链路（draft_guard 旧引擎）：未接入当前 SKILL.md 主流程，保留供测试/参考。
 """Offline expansion of an explicitly accepted customer business profile; no writes/network."""
 import argparse,copy,hashlib,json,re
 from pathlib import Path

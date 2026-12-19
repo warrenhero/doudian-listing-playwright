@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_gateway
 
-CONTRACT = json.loads((Path(__file__).resolve().parents[2] / 'references' / 'draft' / 'base-contract.json').read_text(encoding='utf-8'))
+CONTRACT = json.loads((Path(__file__).resolve().parents[2] / 'resources' / 'config' / 'base-contract.json').read_text(encoding='utf-8'))
 ORIGIN = {'ERP': 'customer', '水洗标OCR': 'customer', '人工': 'customer', '默认值': 'customer', '看图': 'customer_confirmed'}
 BLOCKED_DRAFT = ('草稿已保存', '填充中', '未知')
 
