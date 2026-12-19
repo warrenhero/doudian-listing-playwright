@@ -5,6 +5,7 @@
 **只建草稿**：不发布、不删除草稿、不改正式商品/ERP。
 
 - 当前版本：1.2.1
+- GitHub 仓库：https://github.com/warrenhero/doudian-listing-playwright
 - 运行环境：Claude Code / 豆包工作台（需 Playwright MCP、lark-cli）
 - 面向用户的操作说明：`抖店智能上新技能使用说明_v1.2.1.md`
 - 面向模型的执行流程：`SKILL.md`
@@ -139,6 +140,31 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 | 网络 | 访问抖店域名 | warning |
 
 自检由 `scripts/prep/cli/check_env.py` 完成；宿主能力探测不到时输出 `unknown`，不假装检查过。
+
+## 安装与更新（GitHub）
+
+公开仓库：https://github.com/warrenhero/doudian-listing-playwright
+
+仓库根目录就是技能根目录（`SKILL.md` 的 `name` 为 `doudian-listing`），`main` 分支为最新版本。
+
+### 豆包工作台用户
+
+1. 等当前款/批次跑完，打开仓库 → **Code** → **Download ZIP**。
+2. 解压下载包，把顶层目录 `doudian-listing-playwright-main` 重命名为 `doudian-listing`，再压缩为 zip（保证压缩包第一层是 `doudian-listing/SKILL.md`）。
+3. 在豆包工作台的技能管理中使用新 zip 覆盖/重新导入 `doudian-listing`；若界面不支持覆盖同名技能，先删除旧技能再导入。具体入口以豆包工作台当前界面为准。
+4. 刷新或新开会话，用 `用 doudian-listing 上新` 验证；版本可对照本文件顶部的「当前版本」。
+
+更新只替换技能文件：商品素材库、飞书 Base、抖店草稿、本机绑定 `~/.doudian-listing-prep/binding.json` 不在技能目录内，不会被删除。若改过 `resources/config/workspace.json` 等技能内配置，更新前备份并在更新后重新应用。
+
+### 开发/维护者
+
+```bash
+git clone https://github.com/warrenhero/doudian-listing-playwright.git
+git pull --ff-only
+python -m pytest -q
+```
+
+不要把 `.playwright-mcp/`、`__pycache__/`、客户资料、日志或密钥提交到仓库。
 
 ## 测试
 
