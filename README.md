@@ -4,10 +4,10 @@
 
 **只建草稿**：不发布、不删除草稿、不改正式商品/ERP。
 
-- 当前版本：1.2.1
+- 当前版本：1.3.0
 - GitHub 仓库：https://github.com/warrenhero/doudian-listing-playwright
 - 运行环境：Claude Code / 豆包工作台（需 Playwright MCP、lark-cli）
-- 面向用户的操作说明：`抖店智能上新技能使用说明_v1.2.1.md`
+- 面向用户的操作说明：`抖店智能上新技能使用说明_v1.3.0.md`
 - 面向模型的执行流程：`SKILL.md`
 
 ## 架构
@@ -36,12 +36,15 @@
 | 建/复用该款 Base | `scripts/prep/cli/bootstrap.py --style-code <款式编码> --folder F` | 模板复制 + 校准，写入本机 binding |
 | 已上传检查 | `scripts/prep/cli/rerun.py --mode check` | 已上传提示，供入口询问是否重跑 |
 | 断点续跑 | `scripts/prep/cli/batch_status.py` | `next_step`，决定从哪步继续 |
+| 原图兜底准备 | `scripts/prep/cli/prepare_raw_classify.py` | `03_成图` 全空时判断是否需分类，生成缩略图与提示词路径；已有可用识别清单则复用 |
+| 原图分类落盘 | `scripts/prep/cli/apply_raw_classify.py` | 校验宿主分类回复，写 `识别清单_<批次>.json` 并复制原图到 `02_已分类/<用途>/` |
 | 读 ERP | `scripts/prep/cli/ingest_erp.py` | 「SKU图片明细」、商品记录 |
 | 登记素材 | `scripts/prep/cli/register_assets.py` | 路径 + sha256，图片原件不入库 |
 | 识别 | `make_vision_proxy.py` → 类目 / 水洗标 OCR / 看图 → `apply_vision.py`、`apply_ocr.py` | 类目、材质、字段置信度 |
 | 默认值 | `scripts/prep/cli/apply_defaults.py` | 全类目品牌、包邮；卫衣/半身裙/针织衫另有厚度/年龄/季节等类目意图 |
 | 弹力 | `scripts/prep/cli/derive_stretch.py` | 弹力字段 |
 | 颜色归一 | `scripts/prep/cli/normalize_colors.py` | ERP 颜色名 → 类目标准色，写回「SKU图片明细」 |
+| 原图适配（7.5） | `scripts/prep/cli/adapt_raw_images.py` | 仅 `03_成图` 全空时：原图保真裁切/缩放副本写 `02_图片处理/04_加工中间/适配/` |
 | 图序 | `scripts/prep/cli/plan_media.py` | `02_图片处理/01_识别/media-plan.json` |
 | 标题 | `scripts/prep/cli/generate_title.py` | 商品标题 |
 | 完成 | `scripts/prep/cli/batch_status.py --mark-collected` | 资料状态置「待确认」 |
@@ -71,7 +74,7 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 | `SKILL.md` | 技能入口、步骤顺序、断点表 |
 | `scripts/prep/` | A 段：`cli/` 入口、`core/` 业务、`ingest/` 读取、`base/` 飞书写入 |
 | `scripts/draft/` | B 段：建草稿、填字段、上传、校验 |
-| `references/prep/` | A 段提示词（类目/水洗标/看图）、字段规则、流程文档 |
+| `references/prep/` | A 段提示词（类目/水洗标/看图/原图分类）、字段规则、流程文档 |
 | `references/draft/` | B 段控件说明、类目字典、字段规则、变更记录 |
 | `resources/config/` | 运行配置：契约、部署、规则种子、材质映射、服装叶子类目分组 `common-categories.json`（180 个）、颜色别名 `color-alias.json`、类目索引、素材库根目录 `workspace.json` |
 | `resources/config/base-contract.json` | Base 契约唯一真源（A/B 两段共用） |
@@ -87,7 +90,7 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 └── <款式编码>/
     ├── 00_说明/             生图 skill 与上品 skill 共用契约
     ├── 01_原始资料/         ERP 表格 + 全部原图，平铺，只读
-    ├── 02_图片处理/         生图 skill 产物：00_表格/（ERP 副本）、01_识别/、02_已分类/、04_加工中间/
+    ├── 02_图片处理/         生图 skill 产物：00_表格/（ERP 副本）、01_识别/、02_已分类/、04_加工中间/（A 段另写 vision/、缩略图/、适配/）
     ├── 03_成图/             审核后成品，本技能只读：主图/ 主图3x4/ 白底图/ 细节图/ 细节图3x4/ 模特尺码图/ 模特尺码图3x4/ 规格图/ 水洗标/
     ├── 04_存档/
     └── 05_日志/
@@ -113,7 +116,9 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 
 **与生图 skill 的目录联动**：用户传入款目录后，ERP 优先取 `02_图片处理/00_表格/`（生图 skill 复制的副本）；那里没有唯一一份（不存在、空、或多于 1 个 xlsx）就回退 `01_原始资料/`，并说明用了哪份；两处都拿不到才阻塞。成品图取 `03_成图/`；水洗标与材质图只取 `01_原始资料/`。`02_图片处理` 下的识别、候选、加工中间目录不遍历，`01_原始资料/review_cache` 静默忽略。
 
-**取图优先级**：`03_成图/<用途>/` → `02_图片处理/01_识别/识别清单*.json` 指定的 `01_原始资料/` 文件 → 文件名关键词兜底。材质图只从 `01_原始资料/` 取；`主图3x4`、`细节图3x4`、`模特尺码图3x4` 是派生用途，只从成图取、不回退。
+**取图优先级**：`03_成图/<用途>/` → `02_图片处理/04_加工中间/适配/<用途>/`（仅成图全空时的原图保真适配层；成图一旦有图自动优先成图）→ `02_图片处理/01_识别/识别清单*.json` 指定的 `01_原始资料/` 文件 → 文件名关键词兜底。识别清单兼容图片处理 skill 的 `purposes`（英文用途 id）与本技能旧 `items` 格式；`unknown` 原图明确跳过、不归入主图。材质图只从 `01_原始资料/` 取；`主图3x4`、`细节图3x4`、`模特尺码图3x4` 是派生用途，只从成图取、不回退。
+
+**原图兜底（`03_成图` 全空时）**：还没等到图片处理 skill 出成图时，A 段用宿主多模态模型逐张看缩略图把 `01_原始资料/` 原图分类（`main/white_bg/detail/wash_label/model_size/spec/unknown`），写 `识别清单_<批次>.json` 并复制到 `02_已分类/<用途>/`；再在 `02_图片处理/04_加工中间/适配/` 生成保真副本：主图/白底图/规格图居中裁切 1:1（1200×1200），细节图/模特尺码图等比缩进 620–1290 正方形白底画布（不裁切、居中留白，保证同时过主图 1:1 与商详宽度校验）；水洗标/材质图直接取原图。单色款没有规格图时用主图副本顶替并告警；多色款缺某色不顶替，B 段照常报「规格图缺 <颜色>」；`主图3x4` 等派生用途不从原图造，缺图跳过告警。不改 `01_原始资料/`、不写 `03_成图/`，成图存在时优先成图。
 
 **`03_成图` 九个用途**（规则 2.4）：主图、主图3x4、白底图、细节图、细节图3x4、模特尺码图、模特尺码图3x4、规格图、水洗标。上传范围仍是主图、主图3x4、白底图、细节图、模特尺码图、规格图；`细节图3x4`、`模特尺码图3x4`、`水洗标` 只归档、暂不上传，唯一例外是主图3:4 只有 1 张时各取 1 张补槽位。商详 8 步与主图轮播顺序不变。
 
@@ -134,7 +139,7 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 | `lark-cli` 已安装并登录 | Base 读写、发送确认通知 | block |
 | 飞书 Base 可访问 | 该款 Base 的字段与商品记录 | 未绑定：warning（首次运行自动建模板与该款 Base）；已绑定但不可访问：block |
 | `openpyxl` | 读 ERP xlsx | block |
-| `Pillow` | 看图、缩放副本、比例校验 | A 段 warning（看图退回原片可能超时）；B 段图片校验/适配必需（缺失直接报错） |
+| `Pillow` | 看图、缩放副本、原图缩略图/适配、比例校验 | A 段 warning（看图退回原片可能超时；分类缩略图退回原图）；原图适配与 B 段图片校验/适配必需（缺失直接报错） |
 | Playwright MCP | B 段操作抖店页面 | block（B 段无法执行） |
 | 豆包 OCR | 水洗标识别 | warning（只能用 ERP 面料成分） |
 | 网络 | 访问抖店域名 | warning |
@@ -149,10 +154,16 @@ B 段当前主链路脚本：`fill_plan.py` + `doudian_fill.js`、`check_images.
 
 ### 豆包工作台用户
 
+**推荐：直接下载 Release 安装包**。打开仓库 → **Releases** → 选择版本 → 下载 `doudian-listing-vX.Y.Z.zip`（压缩包第一层已是 `doudian-listing/SKILL.md`），在豆包工作台的技能管理中使用该 zip 覆盖/重新导入 `doudian-listing`；若界面不支持覆盖同名技能，先删除旧技能再导入。具体入口以豆包工作台当前界面为准。刷新或新开会话，用 `用 doudian-listing 上新` 验证；版本可对照本文件顶部的「当前版本」。
+
+或从源码手动打包：
+
 1. 等当前款/批次跑完，打开仓库 → **Code** → **Download ZIP**。
 2. 解压下载包，把顶层目录 `doudian-listing-playwright-main` 重命名为 `doudian-listing`，再压缩为 zip（保证压缩包第一层是 `doudian-listing/SKILL.md`）。
-3. 在豆包工作台的技能管理中使用新 zip 覆盖/重新导入 `doudian-listing`；若界面不支持覆盖同名技能，先删除旧技能再导入。具体入口以豆包工作台当前界面为准。
-4. 刷新或新开会话，用 `用 doudian-listing 上新` 验证；版本可对照本文件顶部的「当前版本」。
+3. 在豆包工作台的技能管理中使用新 zip 覆盖/重新导入 `doudian-listing`。
+4. 刷新或新开会话，用 `用 doudian-listing 上新` 验证。
+
+推送 `vX.Y.Z` 标签时，GitHub Actions 会自动运行全量测试，通过后打包并创建 Release，附带安装包 `doudian-listing-vX.Y.Z.zip`（不含 `.github/` 与 `docs/`）。
 
 更新只替换技能文件：商品素材库、飞书 Base、抖店草稿、本机绑定 `~/.doudian-listing-prep/binding.json` 不在技能目录内，不会被删除。若改过 `resources/config/workspace.json` 等技能内配置，更新前备份并在更新后重新应用。
 
@@ -191,6 +202,7 @@ python -m pytest
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| 1.3.0 | 2026-12-21 | 原图兜底：`03_成图` 全空时自动分类 `01_原始资料` 原图（缩略图 → 宿主多模态看图 → 校验落盘，兼容图片处理 skill 的 `purposes` 识别清单）并生成平台合规的保真适配副本（主图/白底图/规格图居中裁切 1:1，细节图/模特尺码图等比缩进 1:1 白底画布，单色无规格图用主图顶替，多色缺色照常停下），A→B 跑通草稿 |
 | 1.2.1 | 2026-12-15 | 「服装」一级类目下全部 180 个叶子类目（按二级类目分组）与按 cid 生成的字段规则；颜色归一（`color-alias.json` 46 条一一映射，类目可省略，双色拼接走自定义规格值）；多色款 job v2 按颜色分组、规格图逐色上传；目录名与 ERP 编码不一致时按 ERP 编码定位 Base；残缺草稿记「阻塞」并保留草稿ID，下次重扫继续 |
 | 1.2.0 | 2026-12-09 | 每款一个独立 Base（标题 = 款式编码，模板复制 + 每款校准）；单款默认、说「全部」串行批量；已上传的款询问「全量重跑 / 只重跑 B / 取消」，重跑更新同一份草稿，不重复建；ERP 表格 `00_表格` 没有唯一一份时回退 `01_原始资料`；3:4 主图只有 1 张时从 `细节图3x4`、`模特尺码图3x4` 各补 1 张填槽位 |
 | 1.1.1 | 2026-12-06 | 交付包排除 `bash.exe.stackdump`、`~$` 临时文件等非技能文件；确认技能标识为 `doudian-listing`，豆包界面显示的 "Doudian Listing" 是平台格式化展示，不影响调用 |
@@ -203,4 +215,4 @@ python -m pytest
 | 0.3.11 | 2026-12-03 | 保存即取草稿 ID |
 | 0.3.10 及更早 | 2026-12-03 | 计时跑与早期实跑迭代 |
 
-详细记录：`references/draft/changelog-1.2.1.md`（含 1.2.1）；更早见 `references/draft/changelog-1.2.0.md`（含 1.2.0、1.1.1、1.1.0、1.0.1、0.4.1、0.4、0.3.13）。
+详细记录：`references/draft/changelog-1.3.0.md`（含 1.3.0）；更早见 `references/draft/changelog-1.2.1.md`（含 1.2.1）、`references/draft/changelog-1.2.0.md`（含 1.2.0、1.1.1、1.1.0、1.0.1、0.4.1、0.4、0.3.13）。
